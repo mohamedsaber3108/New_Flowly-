@@ -28,8 +28,15 @@ class EventBus:
         for handler in list(_handlers.get(event, [])):
             try:
                 handler(**kwargs)
-            except Exception:  # noqa: BLE001 - a handler never breaks the caller or the other handlers
-                logger.exception("Event handler error: %s -> %s", event, getattr(handler, "__name__", handler))
+            except Exception as exc:  # noqa: BLE001 - a handler never breaks the caller or the other handlers
+                # Event name, handler name and exception class only: no traceback and no payload, because either
+                # can carry personal data (an email, a request note).
+                logger.error(
+                    "Event handler failed: event=%s handler=%s error=%s",
+                    event,
+                    getattr(handler, "__name__", "handler"),
+                    exc.__class__.__name__,
+                )
 
     @classmethod
     def subscribe(cls, event: str, handler: Callable) -> None:

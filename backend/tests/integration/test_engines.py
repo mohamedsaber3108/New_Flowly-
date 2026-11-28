@@ -1,17 +1,21 @@
-"""FLW-ENG-01: engine registry, event bus and GET /api/admin/engines."""
+"""FLW-ENG-01: engine registry, event bus and the engines route (GET /api/v1/admin/engines/, from the staff API)."""
 
+import logging
 from datetime import datetime
 
 import pytest
+from django.apps import apps as django_apps
 from jsonschema import Draft202012Validator
 from rest_framework.test import APIClient
 from rest_framework_simplejwt.tokens import AccessToken
 
+from apps.engines import setup
 from apps.engines.event_bus import EventBus, _handlers
 from apps.engines.registry import BaseEngine, EngineRegistry
+from apps.engines.setup import initialize_engines
 from tests.factories import OwnerFactory, StaffFactory, UserFactory
 
-URL = "/api/admin/engines"
+URL = "/api/v1/admin/engines/"
 
 # Copied from usam-ops-status/outputs/_shared/kit/ADMIN_AI_CONTRACT.json ($defs isoDate, engineStatus, enginesResponse).
 CONTRACT = {
@@ -122,6 +126,28 @@ def test_builtin_engines_are_registered_at_startup():
     assert {"leads", "audit", "analytics"} <= set(EngineRegistry.all())
 
 
+def test_starting_twice_does_not_register_twice():
+    """AppConfig.ready can run again (autoreload, a test runner): the engines and their handlers stay single."""
+    before = (sorted(EngineRegistry.all()), len(EventBus.get_handlers("request.created")))
+    config = django_apps.get_app_config("engines")
+    config.ready()
+    config.ready()
+    initialize_engines()
+    assert (sorted(EngineRegistry.all()), len(EventBus.get_handlers("request.created"))) == before
+    assert before[1] == 1
+
+
+def test_a_fresh_start_twice_registers_each_engine_once(isolated):
+    setup.reset_for_tests()
+    try:
+        initialize_engines()
+        initialize_engines()
+        assert sorted(EngineRegistry.all()) == ["analytics", "audit", "leads"]
+        assert len(EventBus.get_handlers("request.created")) == 1
+    finally:
+        setup._initialized = True  # the real process was already started
+
+
 # --- bus ----------------------------------------------------------------------------------------------------------
 
 
@@ -144,6 +170,22 @@ def test_a_failing_handler_does_not_stop_the_others_or_the_caller(isolated):
     EventBus.subscribe("request.created", lambda **kw: seen.append("ok"))
     EventBus.emit("request.created")
     assert seen == ["ok"]
+
+
+def test_the_failure_log_has_no_traceback_and_no_event_payload(isolated, caplog):
+    def bad(**kw):
+        raise ValueError("secret-note@example.test")
+
+    EventBus.subscribe("request.created", bad)
+    with caplog.at_level(logging.DEBUG, logger="engines.events"):
+        EventBus.emit("request.created", email="person@example.test", note="call me on 0100")
+    (record,) = [r for r in caplog.records if r.name == "engines.events"]
+    text = record.getMessage()
+    assert "request.created" in text and "bad" in text and "ValueError" in text  # event, handler, class
+    assert record.exc_info is None and "Traceback" not in caplog.text
+    everything = caplog.text + repr(record.args)
+    for private in ("person@example.test", "call me on 0100", "secret-note@example.test"):
+        assert private not in everything
 
 
 def test_unknown_event_name_is_refused(isolated):
@@ -177,7 +219,8 @@ def get(user=None, **headers):
 def test_response_matches_the_contract():
     response = get(OwnerFactory())
     assert response.status_code == 200
-    body = response.json()
+    body = response.json()["data"]
+    assert body.pop("error") is False  # extra flag from the staff API (ADM-06); the contract itself has no such key
     errors = list(Draft202012Validator(CONTRACT).iter_errors(body))
     assert not errors, errors
     datetime.fromisoformat(body["generated_at"])  # the format keyword is not enforced by the validator
@@ -188,6 +231,38 @@ def test_response_matches_the_contract():
     assert {"leads", "audit", "analytics"} <= set(names)
     assert all(r["health"]["last_error"] is None for r in names.values())
     assert names["analytics"]["subscribed_events"] == ["request.created", "request.status_changed"]
+
+
+@pytest.mark.django_db
+def test_a_probe_that_raises_shows_that_engine_as_error_and_the_others_stay_ok(isolated):
+    class Broken(BaseEngine):
+        name = "broken"
+
+        def check(self):
+            raise RuntimeError("password=hunter2 owner@example.test")
+
+    EngineRegistry.register(make_engine("fine"))
+    EngineRegistry.register(Broken())
+    EngineRegistry.register(make_engine("also_fine"))
+    response = get(OwnerFactory())
+    assert response.status_code == 200
+    body = response.json()["data"]
+    assert body["error"] is False  # the registry itself answered
+    rows = {r["name"]: r for r in body["engines"]}
+    assert rows["broken"]["health"] == {"last_ok_at": None, "last_error": "RuntimeError"}
+    for name in ("fine", "also_fine"):
+        assert rows[name]["health"]["last_error"] is None and rows[name]["health"]["last_ok_at"]
+    assert "hunter2" not in response.content.decode() and "owner@example.test" not in response.content.decode()
+
+
+@pytest.mark.django_db
+def test_when_the_registry_cannot_be_read_the_route_says_error_not_an_empty_list(monkeypatch):
+    def boom():
+        raise RuntimeError("db down")
+
+    monkeypatch.setattr(EngineRegistry, "status", boom)
+    body = get(OwnerFactory()).json()["data"]
+    assert body["error"] is True and body["engines"] is None
 
 
 @pytest.mark.django_db
@@ -202,7 +277,7 @@ def test_response_is_not_cached():
     [("none", 401), ("customer", 403), ("viewer", 200), ("staff", 200), ("owner", 200), ("admin_token", 401)],
 )
 def test_permission_matrix(caller, expected, settings):
-    settings.ALLOW_SHARED_ADMIN_TOKEN = True  # even when the shared key is switched on it opens nothing here
+    settings.ALLOW_SHARED_ADMIN_TOKEN = True  # even when the shared key is switched on it opens nothing here (401)
     if caller == "none":
         response = get()
     elif caller == "admin_token":

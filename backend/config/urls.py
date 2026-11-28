@@ -10,7 +10,6 @@ from apps.accounts.urls import auth_patterns, user_patterns
 from apps.accounts.views import PortalView
 from apps.core.staff_urls import staff_patterns
 from apps.core.views import HealthView
-from apps.engines.urls import legacy_patterns as engines_patterns
 from apps.leads import legacy_views
 from apps.leads.urls import legacy_patterns, v1_patterns
 from apps.security.urls import api_patterns as security_api_patterns
@@ -29,7 +28,6 @@ urlpatterns = [
     path("health/", HealthView.as_view(), name="health"),
     # Original frontend contract
     path("api/", include(legacy_patterns)),
-    path("api/", include(engines_patterns)),
     path("robots.txt", legacy_views.robots_txt),
     path("sitemap.xml", legacy_views.sitemap_xml),
     # Versioned API + docs
