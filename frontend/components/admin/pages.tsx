@@ -3,7 +3,7 @@
 // shows real states only: no fake data. Filters live in the URL (a history entry each), so Back works.
 import React,{useState} from 'react';
 import {Download} from 'lucide-react';
-import {Empty,Forbidden,Notice,PageFrame,Pager,Query,Skeleton,go,useApi,type Ctx} from './frame';
+import {Boundary,Empty,Forbidden,Notice,PageFrame,Pager,Part,Query,Skeleton,go,useApi,type Ctx} from './frame';
 
 type Page<T>={count:number;page:number;total_pages:number;results:T[]};
 const statuses=[['pending_review','Pending review'],['in_review','In review'],['needs_information','Needs information'],['proposal_preparing','Proposal preparing'],['proposal_sent','Proposal sent'],['confirmed','Confirmed'],['completed','Completed'],['declined','Declined'],['canceled','Canceled']];
@@ -28,28 +28,31 @@ function SearchBox({ctx,param='q',label}:{ctx:Ctx;param?:string;label:string}){
 // --- Overview: KPI numbers (matrix ADM-02). Each shows its definition, period and time; a failed one shows no number. ---
 type Sec={error:boolean;definition?:string;period?:string;as_of?:string;message?:string};
 type Kpis={error:boolean;requests_per_stage:Sec&{total:number;stages:{value:string;label:string;count:number}[];quote_stages:{value:string;label:string;count:number}[]};time_to_first_reply:Sec&{median_hours:number|null;replied:number;waiting:number};win_rate_by_source:Sec&{sources:{source:string;total:number;won:number;lost:number;rate:number|null}[]};stale:Sec&{count:number;days:number}};
-function Card({ctx,title,sec,children}:{ctx:Ctx;title:string;sec:Sec;children:React.ReactNode}){
- return <section className="adm-card" aria-label={title}><h2>{title}</h2>{sec.error?<p className="adm-fail" role="alert">{ctx.t('This number could not be loaded.','تعذّر تحميل هذا الرقم.')}</p>:<>{children}<p className="adm-def">{sec.definition} <em>{sec.period}</em>{sec.as_of&&<> · <time dateTime={sec.as_of}>{when(ctx,sec.as_of)}</time></>}</p></>}</section>;
+// The card body is a function, so it only runs when the section is good, and a field that is missing or the wrong
+// shape is caught here: the card shows its own error and the rest of the page keeps working.
+function Card({ctx,title,sec,children}:{ctx:Ctx;title:string;sec:Sec|undefined|null;children:()=>React.ReactNode}){
+ const failed=<p className="adm-fail" role="alert">{ctx.t('This number could not be loaded.','تعذّر تحميل هذا الرقم.')}</p>;
+ return <section className="adm-card" aria-label={title}><h2>{title}</h2>{!sec||sec.error?failed:<Boundary ctx={ctx} compact><Part render={children}/><p className="adm-def">{sec.definition} <em>{sec.period}</em>{sec.as_of&&<> · <time dateTime={sec.as_of}>{when(ctx,sec.as_of)}</time></>}</p></Boundary>}</section>;
 }
 export function Overview({ctx}:{ctx:Ctx}){
  const {t,num}=ctx;
  const [api,retry]=useApi<Kpis>(ctx.authed,'/api/v1/admin/kpis/',t);
  return <PageFrame ctx={ctx} title={t('Overview','نظرة عامة')} crumbs={[{label:'Flowly'},{label:t('Overview','نظرة عامة')}]} actions={<button className="adm-btn" onClick={retry}>{t('Refresh','تحديث')}</button>}>
   <Query api={api} ctx={ctx} retry={retry}>{k=><div className="adm-grid">
-   <Card ctx={ctx} title={t('Requests per stage','الطلبات حسب المرحلة')} sec={k.requests_per_stage}>
+   <Card ctx={ctx} title={t('Requests per stage','الطلبات حسب المرحلة')} sec={k.requests_per_stage}>{()=><>
     <table className="adm-table"><caption className="adm-sr">{t('Requests per stage','الطلبات حسب المرحلة')}</caption><thead><tr><th scope="col">{t('Stage','المرحلة')}</th><th scope="col">{t('Requests','الطلبات')}</th></tr></thead><tbody>{k.requests_per_stage.stages?.map(s=><tr key={s.value}><th scope="row">{stageLabel(ctx,s.value,s.label)}</th><td><span className="adm-bar" style={{inlineSize:(k.requests_per_stage.total?Math.round(s.count*100/k.requests_per_stage.total):0)+'%'}} aria-hidden="true"/> {num(s.count)}</td></tr>)}</tbody></table>
-   </Card>
-   <Card ctx={ctx} title={t('Time to first reply','زمن أول رد')} sec={k.time_to_first_reply}>
+   </>}</Card>
+   <Card ctx={ctx} title={t('Time to first reply','زمن أول رد')} sec={k.time_to_first_reply}>{()=><>
     <p className="adm-big">{k.time_to_first_reply.median_hours===null?<span>{t('No replies yet','لا ردود بعد')}</span>:<>{num(k.time_to_first_reply.median_hours)} <small>{t('hours (median)','ساعة (وسيط)')}</small></>}</p>
     <p>{num(k.time_to_first_reply.replied)} {t('answered','تم الرد')} · {num(k.time_to_first_reply.waiting)} {t('waiting','بالانتظار')}</p>
-   </Card>
-   <Card ctx={ctx} title={t('Win rate per source','نسبة الفوز حسب المصدر')} sec={k.win_rate_by_source}>
+   </>}</Card>
+   <Card ctx={ctx} title={t('Win rate per source','نسبة الفوز حسب المصدر')} sec={k.win_rate_by_source}>{()=><>
     {k.win_rate_by_source.sources?.length?<table className="adm-table"><thead><tr><th scope="col">{t('Source','المصدر')}</th><th scope="col">{t('Requests','الطلبات')}</th><th scope="col">{t('Won / lost','فوز / خسارة')}</th><th scope="col">{t('Rate','النسبة')}</th></tr></thead><tbody>{k.win_rate_by_source.sources.map(s=><tr key={s.source}><th scope="row"><bdi dir="ltr">{s.source}</bdi></th><td>{num(s.total)}</td><td>{num(s.won)} / {num(s.lost)}</td><td>{s.rate===null?t('not decided','لم يُحسم'):num(s.rate)+'%'}</td></tr>)}</tbody></table>:<p>{t('No requests yet.','لا طلبات بعد.')}</p>}
-   </Card>
-   <Card ctx={ctx} title={t('Stale requests','طلبات متوقفة')} sec={k.stale}>
+   </>}</Card>
+   <Card ctx={ctx} title={t('Stale requests','طلبات متوقفة')} sec={k.stale}>{()=><>
     <p className="adm-big">{num(k.stale.count)} <small>{t('open, unchanged for '+k.stale.days+' days','مفتوحة بلا تغيير منذ '+num(k.stale.days)+' أيام')}</small></p>
     <a href="/admin/leads" onClick={e=>go(e,ctx,'/admin/leads')}>{t('Open the leads','افتح الطلبات')}</a>
-   </Card>
+   </>}</Card>
   </div>}</Query>
  </PageFrame>;
 }
@@ -112,7 +115,7 @@ function DetailBody({ctx,d,readOnly,onSaved}:{ctx:Ctx;d:Detail;readOnly:boolean;
   {readOnly?<p className="adm-note">{t('Your role is read-only.','دورك للقراءة فقط.')}</p>:<button className="adm-btn primary" disabled={busy} onClick={()=>void save()}>{t('Save follow-up','احفظ المتابعة')}</button>}
   {msg&&<p role={msg.ok?'status':'alert'} className={msg.ok?'adm-ok':'adm-fail'}>{msg.text}</p>}
   <p className="adm-note">{t('Changing the status emails the customer. It does not create a meeting link; send the invitation yourself.','تغيير الحالة يرسل بريدًا للعميل. لا يُنشئ رابط اجتماع؛ أرسل الدعوة بنفسك.')}</p>
-  <p><a href={'/admin/audit?request='+encodeURIComponent(d.reference)} onClick={e=>go(e,ctx,'/admin/audit?request='+encodeURIComponent(d.reference))}>{t('Audit trail of this request','سجل التدقيق لهذا الطلب')}</a></p>
+  {ctx.role==='owner'&&<p><a href={'/admin/audit?request='+encodeURIComponent(d.reference)} onClick={e=>go(e,ctx,'/admin/audit?request='+encodeURIComponent(d.reference))}>{t('Audit trail of this request','سجل التدقيق لهذا الطلب')}</a></p>}
   {d.events.length>0&&<div className="adm-brief"><strong>{t('History','السجل')}</strong><ul>{d.events.map((ev,i)=><li key={i}>{when(ctx,ev.created_at)} · {ctx.lang?eventAr[ev.event_type]||ev.event_type:ev.event_type.replaceAll('_',' ')}{ev.status?' → '+(ctx.lang?statusAr[ev.status]||ev.status:ev.status):''}{ev.actor?' · '+ev.actor:''}</li>)}</ul></div>}
  </div>;
 }
@@ -158,9 +161,9 @@ export function Security({ctx}:{ctx:Ctx}){
  const yes=(b:boolean)=>b?t('On','مفعّل'):t('Off','غير مفعّل');
  return <PageFrame ctx={ctx} title={t('Security (two-step verification)','الأمان (التحقق بخطوتين)')} crumbs={[{label:'Flowly',href:'/admin'},{label:t('Security','الأمان')}]} actions={<><button className="adm-btn" onClick={retry}>{t('Refresh','تحديث')}</button><a className="adm-btn" href="/account/mfa/enroll/">{t('Set up two-step verification','فعّل التحقق بخطوتين')}</a></>}>
   <Query api={api} ctx={ctx} retry={retry}>{s=><div className="adm-grid">
-   <Card ctx={ctx} title={t('Rules','القواعد')} sec={s.rules}><dl className="adm-dl"><dt>{t('Two-step required for the team','التحقق بخطوتين إلزامي')}</dt><dd>{yes(s.rules.require_staff_mfa)}</dd><dt>{t('Shared admin token allowed','رمز الإدارة المشترك مسموح')}</dt><dd>{yes(s.rules.shared_admin_token_allowed)}</dd><dt>{t('Sign-in lock after','قفل الدخول بعد')}</dt><dd>{num(s.rules.lockout_attempts)} {t('failed tries','محاولات فاشلة')}</dd></dl></Card>
-   <Card ctx={ctx} title={t('Two-step coverage','تغطية التحقق بخطوتين')} sec={s.mfa}><p className="adm-big">{num(s.mfa.enrolled)} / {num(s.mfa.team_total)}</p><p>{num(s.mfa.not_enrolled)} {t('not set up','لم يفعّلوه')} · <a href="/admin/team?mfa=false" onClick={e=>go(e,ctx,'/admin/team?mfa=false')}>{t('Show them','اعرضهم')}</a></p></Card>
-   <Card ctx={ctx} title={t('Last 24 hours','آخر ٢٤ ساعة')} sec={s.last_24_hours}><dl className="adm-dl"><dt>{t('Failed sign-ins','دخول فاشل')}</dt><dd>{num(s.last_24_hours.failed_sign_ins)}</dd><dt>{t('Sign-in locks','قفل الدخول')}</dt><dd>{num(s.last_24_hours.sign_in_locks)}</dd><dt>{t('Access denied','رفض وصول')}</dt><dd>{num(s.last_24_hours.access_denied)}</dd><dt>{t('Two-step resets','إعادة تعيين التحقق')}</dt><dd>{num(s.last_24_hours.mfa_resets)}</dd></dl></Card>
+   <Card ctx={ctx} title={t('Rules','القواعد')} sec={s.rules}>{()=><><dl className="adm-dl"><dt>{t('Two-step required for the team','التحقق بخطوتين إلزامي')}</dt><dd>{yes(s.rules.require_staff_mfa)}</dd><dt>{t('Shared admin token allowed','رمز الإدارة المشترك مسموح')}</dt><dd>{yes(s.rules.shared_admin_token_allowed)}</dd><dt>{t('Sign-in lock after','قفل الدخول بعد')}</dt><dd>{num(s.rules.lockout_attempts)} {t('failed tries','محاولات فاشلة')}</dd></dl></>}</Card>
+   <Card ctx={ctx} title={t('Two-step coverage','تغطية التحقق بخطوتين')} sec={s.mfa}>{()=><><p className="adm-big">{num(s.mfa.enrolled)} / {num(s.mfa.team_total)}</p><p>{num(s.mfa.not_enrolled)} {t('not set up','لم يفعّلوه')} · <a href="/admin/team?mfa=false" onClick={e=>go(e,ctx,'/admin/team?mfa=false')}>{t('Show them','اعرضهم')}</a></p></>}</Card>
+   <Card ctx={ctx} title={t('Last 24 hours','آخر ٢٤ ساعة')} sec={s.last_24_hours}>{()=><><dl className="adm-dl"><dt>{t('Failed sign-ins','دخول فاشل')}</dt><dd>{num(s.last_24_hours.failed_sign_ins)}</dd><dt>{t('Sign-in locks','قفل الدخول')}</dt><dd>{num(s.last_24_hours.sign_in_locks)}</dd><dt>{t('Access denied','رفض وصول')}</dt><dd>{num(s.last_24_hours.access_denied)}</dd><dt>{t('Two-step resets','إعادة تعيين التحقق')}</dt><dd>{num(s.last_24_hours.mfa_resets)}</dd></dl></>}</Card>
   </div>}</Query>
  </PageFrame>;
 }
@@ -171,7 +174,7 @@ export function SettingsPage({ctx}:{ctx:Ctx}){
  const days=ctx.lang?['الاثنين','الثلاثاء','الأربعاء','الخميس','الجمعة','السبت','الأحد']:['Mon','Tue','Wed','Thu','Fri','Sat','Sun'];
  return <PageFrame ctx={ctx} title={t('Settings','الإعدادات')} crumbs={[{label:'Flowly',href:'/admin'},{label:t('Settings','الإعدادات')}]} actions={<button className="adm-btn" onClick={retry}>{t('Refresh','تحديث')}</button>}>
   <Notice kind="info" title={t('Read only here.','للقراءة فقط هنا.')}>{t('Change settings in the Django admin for now.','غيّر الإعدادات من لوحة Django حاليًا.')}</Notice>
-  <Query api={api} ctx={ctx} retry={retry}>{d=>{const s=d.settings;return <Card ctx={ctx} title={t('Booking and switches','الحجز والمفاتيح')} sec={s}><dl className="adm-dl"><dt>{t('New requests','الطلبات الجديدة')}</dt><dd>{on(s.intake_enabled)}</dd><dt>{t('Assistant','المساعد')}</dt><dd>{on(s.assistant_enabled)}</dd><dt>{t('Booking days','أيام الحجز')}</dt><dd>{s.booking_weekdays.map(n=>days[n]).join(', ')}</dd><dt>{t('Time slots (Cairo)','المواعيد (القاهرة)')}</dt><dd><bdi dir="ltr">{s.slot_times.join(' · ')}</bdi></dd><dt>{t('How far ahead','كم يوم مقدّمًا')}</dt><dd>{num(s.booking_horizon_days)}</dd><dt>{t('Blocked days','أيام محجوبة')}</dt><dd>{s.blocked_days.length?s.blocked_days.map(b=>b.date).join(', '):t('None','لا يوجد')}</dd><dt>{t('Last changed','آخر تعديل')}</dt><dd>{when(ctx,s.updated_at)}{s.updated_by&&<> · <bdi dir="ltr">{s.updated_by}</bdi></>}</dd></dl></Card>;}}</Query>
+  <Query api={api} ctx={ctx} retry={retry}>{d=>{const s=d.settings;return <Card ctx={ctx} title={t('Booking and switches','الحجز والمفاتيح')} sec={s}>{()=><><dl className="adm-dl"><dt>{t('New requests','الطلبات الجديدة')}</dt><dd>{on(s.intake_enabled)}</dd><dt>{t('Assistant','المساعد')}</dt><dd>{on(s.assistant_enabled)}</dd><dt>{t('Booking days','أيام الحجز')}</dt><dd>{s.booking_weekdays.map(n=>days[n]).join(', ')}</dd><dt>{t('Time slots (Cairo)','المواعيد (القاهرة)')}</dt><dd><bdi dir="ltr">{s.slot_times.join(' · ')}</bdi></dd><dt>{t('How far ahead','كم يوم مقدّمًا')}</dt><dd>{num(s.booking_horizon_days)}</dd><dt>{t('Blocked days','أيام محجوبة')}</dt><dd>{s.blocked_days.length?s.blocked_days.map(b=>b.date).join(', '):t('None','لا يوجد')}</dd><dt>{t('Last changed','آخر تعديل')}</dt><dd>{when(ctx,s.updated_at)}{s.updated_by&&<> · <bdi dir="ltr">{s.updated_by}</bdi></>}</dd></dl></>}</Card>;}}</Query>
  </PageFrame>;
 }
 type Engines={error:boolean;engines:{name:string;description:string;version:string;enabled:boolean;health:{last_ok_at:string|null;last_error:string|null}}[]|null;message?:string};

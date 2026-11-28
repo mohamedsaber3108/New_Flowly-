@@ -13,6 +13,8 @@ export default defineConfig({
   root: fileURLToPath(new URL('.', import.meta.url)),
   publicDir: '../public',
   plugins: [react()],
+  // The admin's environment badge (LOCAL, STAGING, PRODUCTION). Unset or unknown means PRODUCTION, never hidden.
+  define: {'process.env.NEXT_PUBLIC_FLOWLY_ENV': JSON.stringify(process.env.NEXT_PUBLIC_FLOWLY_ENV || '')},
   server: {proxy: Object.fromEntries(djangoPaths.map(p => [p, {target: backend, changeOrigin: false}]))},
   build: {outDir: '../ec2-dist/public', emptyOutDir: true, sourcemap: false},
 });

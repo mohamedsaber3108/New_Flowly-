@@ -12,11 +12,14 @@ const REQUEST_ID='X-Request-ID';
 export function useApi<T>(authed:Authed,url:string|null,t:(en:string,ar:string)=>string,fallback?:(r:Response)=>Promise<T|null>):[Api<T>,()=>void]{
  const [api,setApi]=useState<Api<T>>({state:'loading'});
  const [tick,setTick]=useState(0);
- const seq=useRef(0);
+ const seq=useRef(0),last=useRef<string|null>(null);
  useEffect(()=>{
   if(!url)return;
   const mine=++seq.current;
-  setApi(a=>({...a,state:a.data?a.state:'loading',refreshFailed:false}));
+  // A new address (another filter or page) never shows the old rows: clear them and show the skeleton.
+  // A retry of the same address keeps the last data on screen (marked stale if the refresh fails).
+  const changed=last.current!==url;last.current=url;
+  setApi(a=>changed?{state:'loading'}:{...a,state:a.data?a.state:'loading',refreshFailed:false});
   (async()=>{
    try{
     const r=await authed(url);
@@ -34,6 +37,20 @@ export function useApi<T>(authed:Authed,url:string|null,t:(en:string,ar:string)=
  },[url,tick]);// eslint-disable-line react-hooks/exhaustive-deps
  return [api,useCallback(()=>setTick(n=>n+1),[])];
 }
+
+/** One page (or one card) that fails to draw never takes the shell down: it shows an error state with a retry. */
+export class Boundary extends React.Component<{ctx:Ctx;children:React.ReactNode;compact?:boolean},{failed:boolean}>{
+ state={failed:false};
+ static getDerivedStateFromError(){return {failed:true};}
+ componentDidCatch(e:Error){console.warn('Admin section failed to draw:',e.name);}
+ render(){
+  if(!this.state.failed)return this.props.children;
+  const {t}=this.props.ctx;
+  if(this.props.compact)return <p className="adm-fail" role="alert">{t('This number could not be shown.','تعذّر عرض هذا الرقم.')}</p>;
+  return <Notice kind="error" title={t('This page could not be shown.','تعذّر عرض هذه الصفحة.')} action={<button className="adm-btn" onClick={()=>this.setState({failed:false})}>{t('Retry','إعادة المحاولة')}</button>}>{t('The rest of the admin still works.','باقي الإدارة ما زال يعمل.')}</Notice>;
+ }
+}
+export function Part({render}:{render:()=>React.ReactNode}){return <>{render()}</>;}
 
 export function Skeleton({rows=5}:{rows?:number}){
  return <div className="adm-skel" role="status" aria-busy="true"><span className="adm-sr">…</span>{Array.from({length:rows},(_,i)=><i key={i} style={{width:(92-i*7)+'%'}}/>)}</div>;

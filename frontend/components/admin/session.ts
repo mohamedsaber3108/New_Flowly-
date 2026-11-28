@@ -1,7 +1,7 @@
 'use client';
 // Staff session for the web admin. Same rules as the old TeamConsole (FL-22): staff sign in with httpOnly cookies set
-// by the server, so this code never sees a staff token and keeps nothing in browser storage. Only the old shared admin
-// token, if the server still allows it, is held in memory. The server checks every call; nothing here is a guard.
+// by the server, so this code never sees a token and keeps nothing in browser storage. Only a NAMED account works here:
+// the staff API refuses the old shared admin token (that one stays on /admin/classic). The server checks every call.
 import {useCallback,useEffect,useRef,useState} from 'react';
 
 export type Role='owner'|'staff'|'viewer';
@@ -16,11 +16,9 @@ const csrfToken=()=>document.cookie.split('; ').find(c=>c.startsWith('csrftoken=
 
 export function useStaffSession(lang:number){
  const t=(en:string,ar:string)=>lang?ar:en;
- const bearer=useRef('');
  const [status,setStatus]=useState<'checking'|'in'|'out'>('checking');
  const [me,setMe]=useState<Me|null>(null);
  const [expiresAt,setExpiresAt]=useState(0),[now,setNow]=useState(0),[sessionEnded,setSessionEnded]=useState(false),[endReason,setEndReason]=useState('');
- const [sharedKey,setSharedKey]=useState(false);
  const expiresRef=useRef(0);useEffect(()=>{expiresRef.current=expiresAt;},[expiresAt]);
 
  const refreshSession=useCallback(async():Promise<boolean>=>{
@@ -36,28 +34,26 @@ export function useStaffSession(lang:number){
  /** fetch with the session cookie (and the CSRF header on a change); on 401 the session is refreshed once and the call retried. */
  const authed:Authed=useCallback(async(url,init={})=>{
   const changes=(init.method||'GET').toUpperCase()!=='GET';
-  const send=()=>fetch(url,{...init,credentials:'same-origin',headers:{...(init.headers as Record<string,string>||{}),...(bearer.current?{Authorization:'Bearer '+bearer.current}:{}),...(changes?{'X-CSRFToken':csrfToken()}:{})}});
+  const send=()=>fetch(url,{...init,credentials:'same-origin',headers:{...(init.headers as Record<string,string>||{}),...(changes?{'X-CSRFToken':csrfToken()}:{})}});
   let r=await send();
-  if(r.status===401&&!bearer.current){
+  if(r.status===401){
    if(await refreshSession())r=await send();else if(expiresRef.current)endSession();
-  }else if(r.ok&&!bearer.current&&expiresRef.current&&expiresRef.current-Date.now()<600000)void refreshSession();// activity keeps the session alive
+  }else if(r.ok&&expiresRef.current&&expiresRef.current-Date.now()<600000)void refreshSession();// activity keeps the session alive
   return r;
  },[refreshSession,endSession]);
 
- // Who is signed in (a cookie from an earlier visit counts). Role comes from the server; the shared token is an owner.
+ // Who is signed in (a cookie from an earlier visit counts). The role comes from the server.
  const check=useCallback(async()=>{
   try{
    const r=await authed('/api/v1/users/me/');
    if(r.ok){
     const d=await r.json() as {data?:{email:string;role:Role}};
-    if(d.data&&TEAM.includes(d.data.role)){setMe({email:d.data.email,role:d.data.role});setStatus('in');if(!bearer.current&&!expiresRef.current)void refreshSession();return;}
+    if(d.data&&TEAM.includes(d.data.role)){setMe({email:d.data.email,role:d.data.role});setStatus('in');if(!expiresRef.current)void refreshSession();return;}
    }
   }catch{/* offline: treated as signed out, the sign-in form still works */}
   setMe(null);setStatus('out');
  },[authed,refreshSession]);
  useEffect(()=>{void check();},[]);// eslint-disable-line react-hooks/exhaustive-deps
- // The server says whether the old shared admin token is still allowed (a boolean only). Default: hidden.
- useEffect(()=>{fetch('/api/health').then(r=>r.ok?(r.json() as Promise<{sharedAdminToken?:boolean}>):null).then(d=>setSharedKey(d?.sharedAdminToken===true)).catch(()=>setSharedKey(false));},[]);
  // A notice 5 minutes before the session ends, and a clear message (with a way back in) once it has.
  useEffect(()=>{if(!expiresAt)return;const id=setInterval(()=>{const n=Date.now();setNow(n);if(n>=expiresAt)endSession();},15000);return()=>clearInterval(id);},[expiresAt,endSession]);
  const secondsLeft=expiresAt?Math.max(0,Math.round((expiresAt-now)/1000)):0;
@@ -69,20 +65,14 @@ export function useStaffSession(lang:number){
    const d=await r.json() as {data?:{session_seconds?:number;user:{email:string;role:Role}};message?:string;errors?:{code?:string}};
    if(!r.ok||!d.data){const needsCode=d.errors?.code==='mfa_required'||d.errors?.code==='mfa_invalid';const m=d.message||t('Sign-in failed.','تعذّر تسجيل الدخول.');return {ok:false,needsCode,message:lang?serverAr[m]||m:m};}
    if(!TEAM.includes(d.data.user.role))return {ok:false,message:t('This account does not have team access.','هذا الحساب ليس له صلاحية الفريق.')};
-   bearer.current='';setExpiresAt(Date.now()+(d.data.session_seconds||1800)*1000);setNow(Date.now());setSessionEnded(false);
+   setExpiresAt(Date.now()+(d.data.session_seconds||1800)*1000);setNow(Date.now());setSessionEnded(false);
    setMe({email:d.data.user.email,role:d.data.user.role});setStatus('in');return {ok:true};
   }catch{return {ok:false,message:t('Sign-in failed.','تعذّر تسجيل الدخول.')};}
  }
- async function unlockWithToken(token:string):Promise<SignInResult>{
-  bearer.current=token.trim();setExpiresAt(0);
-  const r=await authed('/api/v1/admin/stats/');
-  if(!r.ok){bearer.current='';return {ok:false,message:t('This token was not accepted.','لم يُقبل هذا الرمز.')};}
-  setMe({email:'admin-token',role:'owner'});setStatus('in');setSessionEnded(false);return {ok:true};
- }
  async function signOut(){
-  if(!bearer.current){try{await fetch('/api/v1/auth/logout/',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json','X-CSRFToken':csrfToken()},body:'{}'});}catch{/* the cookies expire by themselves */}}
-  bearer.current='';setExpiresAt(0);setSessionEnded(false);setMe(null);setStatus('out');
+  try{await fetch('/api/v1/auth/logout/',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json','X-CSRFToken':csrfToken()},body:'{}'});}catch{/* the cookies expire by themselves */}
+  setExpiresAt(0);setSessionEnded(false);setMe(null);setStatus('out');
  }
- return {status,me,authed,signIn,unlockWithToken,signOut,refreshSession,sharedKey,sessionEnded,endReason,expiring,secondsLeft};
+ return {status,me,authed,signIn,signOut,refreshSession,sessionEnded,endReason,expiring,secondsLeft};
 }
 export type Session=ReturnType<typeof useStaffSession>;

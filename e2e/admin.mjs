@@ -44,6 +44,9 @@ function api(req, url, role) {
   if (p === '/api/v1/admin/team/') return guard('team') || ok({count: 3, page: 1, total_pages: 1, results: Object.entries(USERS).map(([email, r], i) => ({uuid: 'u' + i, email, full_name: 'Name ' + i, role: r, status: 'active', is_active: true, last_login: null, mfa_enabled: r !== 'viewer'}))});
   if (p === '/api/v1/admin/audit/') { const ref = q.get('request'); const rows = [1, 2, 3].map(i => ({id: i, time: new Date().toISOString(), actor_label: 'staff@example.test', actor_role: 'staff', action: 'request.status_change', action_label: 'Request status changed / تغيير حالة الطلب', target_type: 'request', target_id: ref || LEADS[i].reference, result: 'success', reason: ''})); return guard('audit') || ok({count: 3, page: 1, total_pages: 1, results: rows}); }
   if (p === '/api/v1/admin/security/') return guard('security') || ok({error: false, rules: section({require_staff_mfa: false, shared_admin_token_allowed: false, lockout_attempts: 5, lockout_seconds: 900}), mfa: section({team_total: 2, enrolled: 1, not_enrolled: 1}), last_24_hours: section({failed_sign_ins: 2, sign_in_locks: 0, access_denied: 1, mfa_resets: 0})});
+  if (p === '/api/v1/admin/settings/' && fail.has('settings-error')) return ok({error: true, settings: {error: true, message: 'x'}});
+  if (p === '/api/v1/admin/settings/' && fail.has('settings-partial')) return ok({error: false, settings: section({assistant_enabled: true})});
+  if (p === '/api/v1/admin/settings/' && fail.has('settings-missing')) return ok({error: false});
   if (p === '/api/v1/admin/settings/') return guard('settings') || ok({error: false, settings: section({assistant_enabled: true, intake_enabled: true, booking_weekdays: [0, 1, 2, 3, 6], slot_times: ['10:00', '11:00'], booking_horizon_days: 90, blocked_days: [], mail: 'console', updated_at: null, updated_by: null})});
   if (p === '/api/v1/admin/engines/') return guard('engines') || ok({error: false, generated_at: new Date().toISOString(), engines: [{name: 'intake', description: 'Request intake', version: '1', enabled: true, health: {last_ok_at: new Date().toISOString(), last_error: null}, subscribed_events: []}]});
   if (p === '/api/v1/admin/stats/') return ok({total: 25});
@@ -68,6 +71,7 @@ const server = http.createServer(async (req, res) => {
   if (url.pathname === '/api/v1/users/me/') return cookie ? send(200, {success: true, data: {email: cookie + '@example.test', role: cookie}}) : send(401, {success: false, message: 'Sign in.', errors: null});
   if (url.pathname.startsWith('/api/')) {
     if (!cookie) return send(401, {success: false, message: 'Sign in.', errors: null});
+    if (url.pathname === '/api/v1/admin/leads/' && fail.has('delay-leads')) await new Promise(r => setTimeout(r, 900));
     const r = api(req, url, cookie);
     return r ? send(r.status, r.body) : send(404, {success: false, message: 'Not found.', errors: null});
   }
@@ -81,8 +85,8 @@ const browser = await chromium.launch({executablePath, headless: true, args: ['-
 
 // ---- journeys ------------------------------------------------------------------------------------------------------
 const results = [];
-async function journey(name, lang, fn, viewport = {width: 1366, height: 900}) {
-  const ctx = await browser.newContext({viewport});
+async function journey(name, lang, fn, viewport = {width: 1366, height: 900}, opts = {}) {
+  const ctx = await browser.newContext({viewport, ...opts});
   await ctx.addInitScript(l => { try { localStorage.setItem('flowly-language', l); } catch {} }, lang);
   const page = await ctx.newPage();
   await page.request.get(BASE + '/__fail?clear=1');
@@ -193,7 +197,10 @@ for (const lang of ['en', 'ar']) {
 
   await journey('viewer sees fewer sections and cannot open a hidden one', lang, async page => {
     await signIn(page, 'viewer@example.test');
-    assert.equal(await navLinks(page).count(), 2, 'overview and leads only');
+    assert.deepEqual(await navLinks(page).evaluateAll(as => as.map(a => a.getAttribute('href'))), ['/admin', '/admin/leads', '/admin/settings'], 'viewer: overview, leads, settings');
+    await page.goto(BASE + '/admin/audit', {waitUntil: 'networkidle'});
+    await page.waitForSelector('.adm-notice');
+    assert.equal(await page.locator('.adm-table').count(), 0, 'no audit data for a viewer');
     await page.goto(BASE + '/admin/team', {waitUntil: 'networkidle'});
     await page.waitForSelector('.adm-notice');
     assert.equal(await page.locator('.adm-table').count(), 0, 'no team data for a viewer');
@@ -202,6 +209,87 @@ for (const lang of ['en', 'ar']) {
     assert.equal(await page.locator('.adm-detail select').isDisabled(), true, 'viewer cannot change the status');
     assert.equal(await page.locator('.adm-detail button.primary').count(), 0, 'no save button');
   });
+
+  await journey('staff: no Team, Audit, Security; has Settings and Engines', lang, async page => {
+    await signIn(page, 'staff@example.test');
+    assert.deepEqual(await navLinks(page).evaluateAll(as => as.map(a => a.getAttribute('href'))), ['/admin', '/admin/leads', '/admin/settings', '/admin/engines', '/admin/ai']);
+    await page.goto(BASE + '/admin/security', {waitUntil: 'networkidle'});
+    await page.waitForSelector('.adm-notice');
+    assert.equal(await page.locator('.adm-card').count(), 0, 'no security data for staff');
+  });
+
+  await journey('sign-in has no shared-token form; it points to the classic console', lang, async page => {
+    await page.goto(BASE + '/admin', {waitUntil: 'networkidle'});
+    assert.equal(await page.locator('input[type="password"]').count(), 1, 'only the named-account password box');
+    assert.equal(await page.locator('a[href="/admin/classic"]').count(), 1);
+  });
+
+  await journey('environment badge: unknown build value means PRODUCTION (red), from a build value not the host name', lang, async page => {
+    await signIn(page);
+    assert.equal((await page.locator('.adm-env').innerText()).trim(), 'PRODUCTION');
+    assert.equal(await page.locator('.adm-env.production').count(), 1);
+    assert.equal(await page.locator('.adm-env').evaluate(el => getComputedStyle(el).backgroundColor), 'rgb(180, 35, 24)');
+  });
+
+  for (const variant of ['settings-error', 'settings-partial', 'settings-missing']) {
+    await journey(`settings answer "${variant}" shows an error state and the shell survives`, lang, async page => {
+      await signIn(page);
+      await page.request.get(BASE + '/__fail?name=' + variant);
+      await navLinks(page).evaluateAll(as => as.find(a => a.getAttribute('href') === '/admin/settings')?.click());
+      await page.waitForSelector('.adm-fail, .adm-notice.error');
+      assert.equal(await page.locator('.adm-side').count(), 1, 'the shell is still there');
+      await navLinks(page).evaluateAll(as => as.find(a => a.getAttribute('href') === '/admin/leads')?.click());
+      await page.waitForSelector('.adm-leads');
+    });
+  }
+
+  await journey('a new filter never shows the old rows', lang, async page => {
+    await signIn(page);
+    await navLinks(page).evaluateAll(as => as.find(a => a.getAttribute('href') === '/admin/leads')?.click());
+    await page.waitForSelector('.adm-leads tbody tr');
+    assert.equal(await page.locator('.adm-leads tbody tr').count(), 20);
+    await page.request.get(BASE + '/__fail?name=delay-leads');
+    await page.locator('.adm-filters select').first().selectOption('confirmed');
+    await page.waitForFunction(() => location.search.includes('status=confirmed'));
+    await page.waitForTimeout(250);
+    assert.equal(await page.locator('.adm-leads tbody tr').count(), 0, 'old rows are gone while the new list loads');
+    assert.equal(await page.locator('.adm-skel').count(), 1, 'skeleton shown');
+    await page.waitForSelector('.adm-leads tbody tr');
+    const statuses = await page.locator('.adm-leads tbody tr .adm-pill').allInnerTexts();
+    assert(statuses.length > 0 && statuses.length < 20, 'only the new list: ' + statuses.length);
+  });
+
+  await journey('skeleton shimmer stops under reduced motion', lang, async page => {
+    await signIn(page);
+    await page.request.get(BASE + '/__fail?name=delay-leads');
+    await navLinks(page).evaluateAll(as => as.find(a => a.getAttribute('href') === '/admin/leads')?.click());
+    await page.waitForSelector('.adm-skel i');
+    assert.equal(await page.locator('.adm-skel i').first().evaluate(el => getComputedStyle(el).animationName), 'none');
+  }, {width: 1366, height: 900}, {reducedMotion: 'reduce'});
+
+  await journey('skeleton shimmer runs when motion is allowed (control)', lang, async page => {
+    await signIn(page);
+    await page.request.get(BASE + '/__fail?name=delay-leads');
+    await navLinks(page).evaluateAll(as => as.find(a => a.getAttribute('href') === '/admin/leads')?.click());
+    await page.waitForSelector('.adm-skel i');
+    assert.notEqual(await page.locator('.adm-skel i').first().evaluate(el => getComputedStyle(el).animationName), 'none');
+  }, {width: 1366, height: 900}, {reducedMotion: 'no-preference'});
+
+  await journey('phone: the closed sheet is not reachable by keyboard; the open one is', lang, async page => {
+    await signIn(page);
+    assert.equal(await page.locator('.adm-side').getAttribute('inert') !== null, true, 'closed sheet is inert');
+    await page.locator('body').click({position: {x: 5, y: 5}});
+    const inSide = () => page.evaluate(() => !!document.activeElement?.closest('.adm-side'));
+    for (let i = 0; i < 14; i++) { await page.keyboard.press('Tab'); assert.equal(await inSide(), false, 'Tab reached the closed sheet at step ' + i); }
+    await page.locator('.adm-top .adm-only-narrow').focus();
+    await page.keyboard.press('Enter');
+    await page.waitForTimeout(500);
+    assert.equal(await page.locator('.adm-side').getAttribute('inert'), null, 'open sheet is not inert');
+    assert.equal(await inSide(), true, 'focus moved into the open sheet');
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(500);
+    assert.equal(await page.locator('.adm-side').getAttribute('inert') !== null, true, 'closed again');
+  }, {width: 800, height: 900});
 
   await journey('end session returns to sign-in', lang, async page => {
     await signIn(page);

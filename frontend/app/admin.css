@@ -115,4 +115,6 @@
  .adm-top{padding:8px 12px}#adm-main{padding:16px 14px 40px}
  .adm-label-wide,.adm-palette-btn kbd{display:none}
 }
+/* reduced motion: the skeleton shimmer and the entrance animations stop (kept last so it wins) */
+@media(prefers-reduced-motion:reduce){.adm-skel i{animation:none;background:var(--soft)}#adm-main,.adm-menu,.adm-palette{animation:none}}
 @media(max-width:480px){.adm-user .adm-btn{max-inline-size:120px;overflow:hidden;text-overflow:ellipsis}.adm-env{display:none}}
