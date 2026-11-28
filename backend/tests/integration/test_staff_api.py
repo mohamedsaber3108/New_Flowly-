@@ -19,6 +19,7 @@ pytestmark = pytest.mark.django_db
 
 BASE = "/api/v1/admin/"
 LISTS = ["leads", "kpis", "team", "audit", "security", "settings", "engines"]
+OWNER_ONLY = {"audit", "security"}
 
 
 def as_user(user):
@@ -29,6 +30,10 @@ def as_user(user):
 
 def viewer_client():
     return as_user(UserFactory(role="viewer"))
+
+
+def owner_client():
+    return as_user(OwnerFactory())
 
 
 def data(response):
@@ -55,14 +60,38 @@ def backdate(req, *, created=None, replied=None, updated=None):
 def test_anonymous_is_refused_and_viewer_staff_owner_may_read(name):
     assert APIClient().get(f"{BASE}{name}/").status_code == 401
     assert as_user(UserFactory()).get(f"{BASE}{name}/").status_code == 403  # a customer
-    for user in (UserFactory(role="viewer"), StaffFactory(), OwnerFactory()):
+    users = [OwnerFactory()] if name in OWNER_ONLY else [UserFactory(role="viewer"), StaffFactory(), OwnerFactory()]
+    for user in users:
         assert as_user(user).get(f"{BASE}{name}/").status_code == 200, (name, user.role)
+    if name in OWNER_ONLY:  # audit and security rules: owner only
+        for user in (UserFactory(role="viewer"), StaffFactory()):
+            assert as_user(user).get(f"{BASE}{name}/").status_code == 403, (name, user.role)
 
 
 @pytest.mark.parametrize("name", LISTS)
 def test_no_write_method_exists_viewer_403_staff_405(name):
     assert viewer_client().post(f"{BASE}{name}/", {}, format="json").status_code == 403
-    assert as_user(StaffFactory()).post(f"{BASE}{name}/", {}, format="json").status_code == 405
+    staff_status = 403 if name in OWNER_ONLY else 405
+    assert as_user(StaffFactory()).post(f"{BASE}{name}/", {}, format="json").status_code == staff_status
+    assert as_user(OwnerFactory()).post(f"{BASE}{name}/", {}, format="json").status_code == 405
+
+
+@pytest.mark.parametrize("name", LISTS)
+def test_the_shared_admin_key_is_refused_even_when_switched_on(name, settings):
+    settings.ALLOW_SHARED_ADMIN_TOKEN = True
+    settings.REQUIRE_STAFF_MFA = False
+    settings.ADMIN_TOKEN = "k" * 40
+    client = APIClient()
+    client.credentials(HTTP_AUTHORIZATION=f"Bearer {settings.ADMIN_TOKEN}")
+    assert client.get(f"{BASE}{name}/").status_code == 401
+
+
+@pytest.mark.parametrize("name", LISTS)
+def test_every_staff_api_answer_is_no_store(name):
+    assert as_user(OwnerFactory()).get(f"{BASE}{name}/")["Cache-Control"] == "no-store"
+    assert APIClient().get(f"{BASE}{name}/")["Cache-Control"] == "no-store"  # a 401 too
+    assert viewer_client().post(f"{BASE}{name}/", {}, format="json")["Cache-Control"] == "no-store"  # and a 403
+    assert as_user(OwnerFactory()).get(f"{BASE}leads/FLW-NOPE/")["Cache-Control"] == "no-store"  # and a 404
 
 
 def test_a_view_without_a_named_permission_is_refused_for_everyone():
@@ -258,7 +287,7 @@ def make_audit():
 
 def test_audit_search_by_lead_actor_action_result_and_time():
     owner, staff, req = make_audit()
-    client = viewer_client()
+    client = as_user(owner)
     everything = data(client.get(f"{BASE}audit/"))
     assert everything["count"] == 4
     row = everything["results"][0]
@@ -289,7 +318,7 @@ def test_audit_search_by_lead_actor_action_result_and_time():
 
 def test_audit_pagination_and_order():
     make_audit()
-    client = viewer_client()
+    client = owner_client()
     page = data(client.get(f"{BASE}audit/?page_size=3"))
     assert page["count"] == 4 and page["total_pages"] == 2 and len(page["results"]) == 3
     times = [r["time"] for r in page["results"]]
@@ -329,7 +358,7 @@ def test_security_error_flag_when_a_query_fails(monkeypatch):
             raise RuntimeError("db down")
 
     monkeypatch.setattr(api, "AuditEntry", Broken)
-    body = data(viewer_client().get(f"{BASE}security/"))
+    body = data(owner_client().get(f"{BASE}security/"))
     assert (
         body["error"] is True
         and body["last_24_hours"]["error"] is True
@@ -379,3 +408,99 @@ def test_engines_report_a_broken_backend_as_unhealthy_not_ok(monkeypatch):
     body = data(viewer_client().get(f"{BASE}engines/"))
     intake = next(e for e in body["engines"] if e["name"] == "intake")
     assert intake["health"] == {"last_ok_at": None, "last_error": "database error: OperationalError"}
+
+
+# --- Reviewer round 1 (PR 27) -------------------------------------------------------------------------------------
+
+
+def test_an_unknown_source_is_refused_not_mapped_to_direct():
+    make_leads()
+    client = viewer_client()
+    assert client.get(f"{BASE}leads/?source=bad%20value!").status_code == 400
+    assert client.get(f"{BASE}leads/?source=direct").status_code == 200
+    assert client.get(f"{BASE}leads/?source=GOOGLE").status_code == 200
+
+
+def test_page_size_is_capped_and_ordering_is_a_whitelist():
+    for _ in range(3):
+        RequestFactory()
+    client = viewer_client()
+    assert data(client.get(f"{BASE}leads/?page_size=100000"))["count"] == 3  # accepted, but capped at 100 below
+    from apps.core.pagination import StandardPagination
+
+    assert StandardPagination.max_page_size == 100
+    from apps.core import staff_api
+
+    for view in (staff_api.LeadListView, staff_api.TeamMemberListView, staff_api.AuditListView):
+        assert "password" not in view.ordering_fields and "internal_note" not in view.ordering_fields
+    default = [r["reference"] for r in data(client.get(f"{BASE}leads/"))["results"]]
+    bogus = [r["reference"] for r in data(client.get(f"{BASE}leads/?ordering=internal_note"))["results"]]
+    assert bogus == default  # an unknown order field is ignored, not applied
+    assert client.get(f"{BASE}leads/?ordering=;drop").status_code == 200
+
+
+def test_page_size_never_returns_more_than_the_max(settings):
+    from apps.core.pagination import StandardPagination
+
+    StandardPagination.max_page_size = 2
+    try:
+        for _ in range(4):
+            RequestFactory()
+        body = data(viewer_client().get(f"{BASE}leads/?page_size=50"))
+        assert len(body["results"]) == 2 and body["count"] == 4
+    finally:
+        StandardPagination.max_page_size = 100
+
+
+def test_list_views_do_not_query_per_row(django_assert_max_num_queries):
+    make_leads()
+    for i in range(10):
+        StaffFactory(email=f"s{i}@example.test")
+    owner = OwnerFactory()
+    make_audit()
+    client = as_user(owner)
+    with django_assert_max_num_queries(12):
+        assert len(data(client.get(f"{BASE}leads/"))["results"]) >= 4
+    with django_assert_max_num_queries(8):
+        data(client.get(f"{BASE}team/"))
+    with django_assert_max_num_queries(8):
+        data(client.get(f"{BASE}audit/"))
+
+
+def test_query_count_stays_flat_when_rows_grow(django_assert_max_num_queries):
+    client = owner_client()
+    RequestFactory()
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+
+    with CaptureQueriesContext(connection) as small:
+        client.get(f"{BASE}leads/")
+    for _ in range(15):
+        RequestFactory()
+    with CaptureQueriesContext(connection) as big:
+        client.get(f"{BASE}leads/")
+    assert len(big) == len(small)  # no query per row
+
+
+def test_mfa_count_is_one_per_user_and_a_second_device_cannot_exist(settings):
+    from django.db import IntegrityError, transaction
+
+    settings.REQUIRE_STAFF_MFA = False
+    staff = StaffFactory()
+    OwnerFactory()
+    MfaDevice.objects.create(user=staff, secret="x", confirmed_at=timezone.now())
+    with pytest.raises(IntegrityError), transaction.atomic():
+        MfaDevice.objects.create(user=staff, secret="y", confirmed_at=timezone.now())  # one device per user
+    body = data(owner_client().get(f"{BASE}security/"))
+    assert body["mfa"]["enrolled"] == 1 and body["mfa"]["team_total"] == 3 and body["mfa"]["not_enrolled"] == 2
+
+
+def test_win_rate_unit_is_documented_and_zero_leads_do_not_divide_by_zero():
+    body = data(viewer_client().get(f"{BASE}kpis/"))["win_rate_by_source"]
+    assert body["unit"] == "percent" and "0 to 100" in body["definition"] and body["sources"] == []
+    RequestFactory(utm_source="google", quote_status="none")  # a lead, but none decided
+    rows = data(viewer_client().get(f"{BASE}kpis/"))["win_rate_by_source"]["sources"]
+    assert rows[0]["rate"] is None and rows[0]["total"] == 1
+    RequestFactory(utm_source="google", quote_status="accepted")
+    rows = data(viewer_client().get(f"{BASE}kpis/"))["win_rate_by_source"]["sources"]
+    assert rows[0]["rate"] == 100  # a whole percent, not 1.0

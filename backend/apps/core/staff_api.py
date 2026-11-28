@@ -28,7 +28,7 @@ from apps.core import modules
 from apps.core.permissions import READ_ROLES, StaffReadPermission
 from apps.core.utils import mail_mode
 from apps.leads import pipeline, site_settings
-from apps.leads.auth import TEAM_AUTHENTICATION
+from apps.leads.auth import TeamJWTAuthentication
 from apps.leads.models import BlockedDay, Request, SiteSettings
 from apps.leads.serializers import RequestEventSerializer, TeamRequestSerializer
 from apps.security.models import MfaDevice
@@ -43,7 +43,8 @@ STALE_DAYS = 7  # default taken: an open request nobody touched for 7 days is "s
 class StaffReadView:
     """Shared settings for every view here."""
 
-    authentication_classes = TEAM_AUTHENTICATION
+    # Named staff sign-in only: the shared admin key (no second factor, no person behind it) is not accepted here.
+    authentication_classes = [TeamJWTAuthentication]
     permission_classes = [StaffReadPermission]
     required_permission = ""
 
@@ -82,7 +83,10 @@ class LeadFilter(filters.FilterSet):
         fields = ["status", "kind", "audience", "language", "quote_status", "value_range"]
 
     def filter_source(self, queryset, name, value):
-        value = pipeline.clean_source(value) or pipeline.DIRECT
+        text = (value or "").strip().lower()
+        value = pipeline.clean_source(text) or pipeline.DIRECT
+        if value == pipeline.OTHER and text != pipeline.OTHER:
+            raise serializers.ValidationError({"source": "Unknown source value."})  # never silently mapped
         return queryset.filter(utm_source="") if value == pipeline.DIRECT else queryset.filter(utm_source__iexact=value)
 
     def filter_follow_up_due(self, queryset, name, value):
@@ -213,7 +217,9 @@ class KpiView(StaffReadView, APIView):
                 win_rate_by_source=_section(
                     win_rate,
                     definition="Quotes accepted / (accepted + lost) per source (utm_source, none = direct). "
+                    "`rate` is a whole percent from 0 to 100 (not a 0-1 ratio). "
                     "Undecided requests are left out. No decided request means rate null, not 0.",
+                    unit="percent",
                     period="all time",
                     as_of=as_of,
                 ),
@@ -350,7 +356,8 @@ class SecurityOverviewView(StaffReadView, APIView):
 
         def mfa():
             team = User.objects.filter(role__in=("owner", "staff"), is_deleted=False, is_active=True)
-            enrolled = team.filter(mfa_device__confirmed_at__isnull=False).count()
+            confirmed = MfaDevice.objects.filter(user=OuterRef("pk"), confirmed_at__isnull=False)
+            enrolled = team.filter(Exists(confirmed)).count()  # one per user, however many devices
             total = team.count()
             return {"team_total": total, "enrolled": enrolled, "not_enrolled": total - enrolled}
 

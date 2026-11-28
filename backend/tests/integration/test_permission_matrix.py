@@ -44,17 +44,17 @@ ROUTES = [
     ("v1-detail-patch", "patch", "/api/v1/admin/requests/{ref}/", "team_write", PATCH_BODY),
     ("v1-stats-get", "get", "/api/v1/admin/stats/", "team_read", None),
     # FLW-ADM-01: the read-only staff API for the web admin. Viewer reads; a write method is never allowed.
-    ("staff-leads-get", "get", "/api/v1/admin/leads/", "team_read", None),
-    ("staff-lead-detail-get", "get", "/api/v1/admin/leads/{ref}/", "team_read", None),
-    ("staff-kpis-get", "get", "/api/v1/admin/kpis/", "team_read", None),
-    ("staff-team-get", "get", "/api/v1/admin/team/", "team_read", None),
-    ("staff-audit-get", "get", "/api/v1/admin/audit/", "team_read", None),
-    ("staff-security-get", "get", "/api/v1/admin/security/", "team_read", None),
-    ("staff-settings-get", "get", "/api/v1/admin/settings/", "team_read", None),
-    ("staff-engines-get", "get", "/api/v1/admin/engines/", "team_read", None),
-    ("staff-leads-post", "post", "/api/v1/admin/leads/", "team_write", {"status": "confirmed"}),
-    ("staff-team-patch", "patch", "/api/v1/admin/team/", "team_write", {"role": "owner"}),
-    ("staff-audit-delete", "delete", "/api/v1/admin/audit/", "team_write", None),
+    ("staff-leads-get", "get", "/api/v1/admin/leads/", "staff_read", None),
+    ("staff-lead-detail-get", "get", "/api/v1/admin/leads/{ref}/", "staff_read", None),
+    ("staff-kpis-get", "get", "/api/v1/admin/kpis/", "staff_read", None),
+    ("staff-team-get", "get", "/api/v1/admin/team/", "staff_read", None),
+    ("staff-audit-get", "get", "/api/v1/admin/audit/", "staff_owner_read", None),
+    ("staff-security-get", "get", "/api/v1/admin/security/", "staff_owner_read", None),
+    ("staff-settings-get", "get", "/api/v1/admin/settings/", "staff_read", None),
+    ("staff-engines-get", "get", "/api/v1/admin/engines/", "staff_read", None),
+    ("staff-leads-post", "post", "/api/v1/admin/leads/", "staff_write", {"status": "confirmed"}),
+    ("staff-team-patch", "patch", "/api/v1/admin/team/", "staff_write", {"role": "owner"}),
+    ("staff-audit-delete", "delete", "/api/v1/admin/audit/", "staff_owner_write", None),
     ("v1-dashboard-get", "get", "/api/v1/dashboard/", "customer", None),
     ("v1-mine-get", "get", "/api/v1/requests/mine/", "customer", None),
     ("v1-mine-detail-get", "get", "/api/v1/requests/mine/{ref}/", "customer", None),
@@ -67,6 +67,11 @@ CALLERS = ["none", "customer", "viewer", "staff", "owner", "admin_token"]
 EXPECT = {
     "team_read": dict(none=401, customer=403, viewer=True, staff=True, owner=True, admin_token=True),
     "team_write": dict(none=401, customer=403, viewer=403, staff=True, owner=True, admin_token=True),
+    # The staff API takes named sign-in only: the shared key is a clean 401. Audit and security are owner only.
+    "staff_read": dict(none=401, customer=403, viewer=True, staff=True, owner=True, admin_token=401),
+    "staff_write": dict(none=401, customer=403, viewer=403, staff=True, owner=True, admin_token=401),
+    "staff_owner_read": dict(none=401, customer=403, viewer=403, staff=403, owner=True, admin_token=401),
+    "staff_owner_write": dict(none=401, customer=403, viewer=403, staff=403, owner=True, admin_token=401),
     # Customer routes use JWT only: the shared ADMIN_TOKEN is not a JWT, so it is a clean 401.
     "customer": dict(none=401, customer=True, viewer=True, staff=True, owner=True, admin_token=401),
 }
@@ -141,8 +146,15 @@ def test_matrix(route, caller, ref, settings):
 )
 def test_allowed_team_reads_return_200(url, settings):
     settings.ALLOW_SHARED_ADMIN_TOKEN = True
+    owner_only = url.endswith(("/audit/", "/security/"))
+    staff_api = url.startswith("/api/v1/admin/") and not url.endswith(("/requests/", "/stats/"))
     for caller in ("viewer", "staff", "owner", "admin_token"):
-        assert call("get", url, **auth_header(caller)).status_code == 200, (url, caller)
+        want = 200
+        if staff_api and caller == "admin_token":
+            want = 401  # the staff API refuses the shared key
+        elif owner_only and caller in ("viewer", "staff"):
+            want = 403
+        assert call("get", url, **auth_header(caller)).status_code == want, (url, caller)
 
 
 def test_no_auth_delete_account_is_401():
