@@ -32,7 +32,7 @@ type Kpis={error:boolean;requests_per_stage:Sec&{total:number;stages:{value:stri
 // shape is caught here: the card shows its own error and the rest of the page keeps working.
 function Card({ctx,title,sec,children}:{ctx:Ctx;title:string;sec:Sec|undefined|null;children:()=>React.ReactNode}){
  const failed=<p className="adm-fail" role="alert">{ctx.t('This number could not be loaded.','تعذّر تحميل هذا الرقم.')}</p>;
- return <section className="adm-card" aria-label={title}><h2>{title}</h2>{!sec||sec.error?failed:<Boundary ctx={ctx} compact><Part render={children}/><p className="adm-def">{sec.definition} <em>{sec.period}</em>{sec.as_of&&<> · <time dateTime={sec.as_of}>{when(ctx,sec.as_of)}</time></>}</p></Boundary>}</section>;
+ return <section className="adm-card" aria-label={title}><h2>{title}</h2>{!sec||sec.error?failed:<Boundary ctx={ctx} compact resetKey={sec}><Part render={children}/><p className="adm-def">{sec.definition} <em>{sec.period}</em>{sec.as_of&&<> · <time dateTime={sec.as_of}>{when(ctx,sec.as_of)}</time></>}</p></Boundary>}</section>;
 }
 export function Overview({ctx}:{ctx:Ctx}){
  const {t,num}=ctx;

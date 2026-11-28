@@ -4,7 +4,9 @@
    cd frontend && pnpm exec vite build --config portable/vite.config.ts && cd .. && node e2e/admin.mjs
    Optional: CHROME_PATH, PLAYWRIGHT_CORE (path to a playwright-core entry file), DIST.
    Each journey runs in English and Arabic: sign in, every section loads its state, Cmd/Ctrl-K by keyboard, Back between
-   sections and filters, viewer sees fewer sections, RTL mirror, error state with request id, /team redirect, phone sheet. */
+   sections and filters, viewer sees fewer sections, RTL mirror, error state with request id, /team redirect, phone sheet (focus, inert), environment badge
+   (PRODUCTION by default, STAGING with EXPECT_ENV=STAGING, visible at 360 px), settings error states, stale rows,
+   reduced motion, and a card that recovers after a retry. */
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -33,7 +35,7 @@ function api(req, url, role) {
   const guard = name => fail.has(name) ? {status: 500, body: {success: false, data: null, message: 'Server error.', errors: null}} : null;
   if (p === '/api/v1/admin/kpis/') return guard('kpis') || ok({error: fail.has('kpi-section'), requests_per_stage: section({total: 25, stages: [['pending_review', 'Pending review', 9], ['in_review', 'In review', 8], ['confirmed', 'Confirmed', 8]].map(([value, label, count]) => ({value, label, count})), quote_stages: []}),
     time_to_first_reply: fail.has('kpi-section') ? {error: true, message: 'x'} : section({median_hours: null, replied: 0, waiting: 25}),
-    win_rate_by_source: section({sources: [{source: 'direct', total: 25, won: 0, lost: 0, rate: null}]}), stale: section({count: 4, days: 7})});
+    win_rate_by_source: section({sources: fail.has('kpi-shape') ? [null] : [{source: 'direct', total: 25, won: 0, lost: 0, rate: null}]}), stale: section({count: 4, days: 7})});
   if (p === '/api/v1/admin/leads/') {
     let rows = LEADS.filter(r => (!q.get('status') || r.status === q.get('status')) && (!q.get('search') || (r.organization + r.reference).toLowerCase().includes(q.get('search').toLowerCase())));
     const page = Number(q.get('page') || 1), size = 20;
@@ -224,11 +226,41 @@ for (const lang of ['en', 'ar']) {
     assert.equal(await page.locator('a[href="/admin/classic"]').count(), 1);
   });
 
-  await journey('environment badge: unknown build value means PRODUCTION (red), from a build value not the host name', lang, async page => {
+  if (process.env.EXPECT_ENV !== 'STAGING') await journey('environment badge: unknown build value means PRODUCTION (red), from a build value not the host name', lang, async page => {
     await signIn(page);
     assert.equal((await page.locator('.adm-env').innerText()).trim(), 'PRODUCTION');
     assert.equal(await page.locator('.adm-env.production').count(), 1);
     assert.equal(await page.locator('.adm-env').evaluate(el => getComputedStyle(el).backgroundColor), 'rgb(180, 35, 24)');
+  });
+
+  // Run against a build made with NEXT_PUBLIC_FLOWLY_ENV=STAGING: EXPECT_ENV=STAGING DIST=<that build> node e2e/admin.mjs
+  if (process.env.EXPECT_ENV === 'STAGING') await journey('environment badge: build value STAGING shows STAGING (amber)', lang, async page => {
+    await signIn(page);
+    assert.equal((await page.locator('.adm-env').innerText()).trim(), 'STAGING');
+    assert.equal(await page.locator('.adm-env.staging').count(), 1);
+    assert.equal(await page.locator('.adm-env').evaluate(el => getComputedStyle(el).backgroundColor), 'rgb(254, 240, 199)');
+  });
+
+  await journey('phone 360 px: the environment badge stays visible inside the screen', lang, async page => {
+    await signIn(page);
+    const b = await page.locator('.adm-env').evaluate(el => { const r = el.getBoundingClientRect(); return {l: r.left, r: r.right, w: r.width, shown: getComputedStyle(el).display !== 'none'}; });
+    assert(b.shown && b.w > 10, 'badge is shown: ' + JSON.stringify(b));
+    assert(b.l >= 0 && b.r <= 360, 'badge is inside 360 px: ' + JSON.stringify(b));
+  }, {width: 360, height: 740});
+
+  await journey('a card that failed to draw shows the data again after a retry with good data', lang, async page => {
+    await signIn(page);
+    await page.request.get(BASE + '/__fail?name=kpi-shape');
+    await page.reload({waitUntil: 'networkidle'});
+    await page.waitForSelector('.adm-card');
+    const card = page.locator('.adm-card', {has: page.locator('.adm-fail')});
+    assert.equal(await card.count(), 1, 'one card shows its error');
+    assert.equal(await page.locator('.adm-side').count(), 1, 'the shell is still there');
+    await page.request.get(BASE + '/__fail?clear=1');
+    await page.locator('#adm-main .adm-btn', {hasText: ar ? 'تحديث' : 'Refresh'}).click();
+    await page.waitForFunction(() => !document.querySelector('.adm-fail') && document.querySelector('.adm-card table'), null, {timeout: 8000});
+    assert.equal(await page.locator('.adm-fail').count(), 0, 'no error left');
+    assert.match(await page.locator('.adm-card', {hasText: 'direct'}).innerText(), /direct/);
   });
 
   for (const variant of ['settings-error', 'settings-partial', 'settings-missing']) {
@@ -289,6 +321,7 @@ for (const lang of ['en', 'ar']) {
     await page.keyboard.press('Escape');
     await page.waitForTimeout(500);
     assert.equal(await page.locator('.adm-side').getAttribute('inert') !== null, true, 'closed again');
+    assert.equal(await page.evaluate(() => document.activeElement?.id), 'adm-menu-btn', 'focus is back on the menu button');
   }, {width: 800, height: 900});
 
   await journey('end session returns to sign-in', lang, async page => {

@@ -69,9 +69,11 @@ export default function AdminApp({path}:{path:string}){
  // Under 1024 px the sidebar is a sheet. While it is closed it is inert (not focusable, hidden from screen readers).
  const [narrow,setNarrow]=useState(false);
  useEffect(()=>{const mq=window.matchMedia('(max-width:1023px)');const read=()=>setNarrow(mq.matches);read();mq.addEventListener('change',read);return()=>mq.removeEventListener('change',read);},[]);
+ // Closing the sheet by hand (button, scrim, Esc) puts focus back on the menu button that opened it.
+ function closeSheet(){const was=!!document.querySelector('.adm.sheet-open');setSheet(false);if(was)setTimeout(()=>document.getElementById('adm-menu-btn')?.focus(),0);}
  useEffect(()=>{if(sheet&&narrow)document.querySelector<HTMLElement>('#adm-side nav a')?.focus();},[sheet,narrow]);
  // Ctrl/Cmd+K opens the palette from anywhere.
- useEffect(()=>{const onKey=(e:KeyboardEvent)=>{if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==='k'){e.preventDefault();setPalette(p=>!p);}else if(e.key==='Escape'){setMenu(false);setSheet(false);}};document.addEventListener('keydown',onKey);return()=>document.removeEventListener('keydown',onKey);},[]);
+ useEffect(()=>{const onKey=(e:KeyboardEvent)=>{if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==='k'){e.preventDefault();setPalette(p=>!p);}else if(e.key==='Escape'){setMenu(false);closeSheet();}};document.addEventListener('keydown',onKey);return()=>document.removeEventListener('keydown',onKey);},[]);
 
  if(session.status==='checking')return <div className="adm adm-center" dir={lang?'rtl':'ltr'}><div className="adm-signin"><Flowmark className="adm-mark"/><div className="adm-skel" role="status" aria-busy="true"><span className="adm-sr">…</span><i style={{width:'60%'}}/><i style={{width:'80%'}}/></div></div></div>;
  if(session.status==='out')return <SignIn ctx={ctx} session={session} toggleLang={toggleLang}/>;
@@ -80,13 +82,13 @@ export default function AdminApp({path}:{path:string}){
  return <div className={'adm'+(collapsed?' is-collapsed':'')+(sheet?' sheet-open':'')} dir={lang?'rtl':'ltr'} lang={lang?'ar':'en'}>
   <a className="skip-link" href="#adm-main">{t('Skip to content','انتقل للمحتوى')}</a>
   <aside className="adm-side" id="adm-side" inert={narrow&&!sheet} aria-label={t('Admin sections','أقسام الإدارة')}>
-   <div className="adm-side-head"><button className="adm-icon adm-only-wide" onClick={toggleCollapsed} aria-label={collapsed?t('Expand the sidebar','وسّع الشريط الجانبي'):t('Collapse the sidebar','اطوِ الشريط الجانبي')} aria-expanded={!collapsed}>{collapsed?<PanelLeft size={18}/>:<PanelLeftClose size={18}/>}</button><button className="adm-icon adm-only-narrow" onClick={()=>setSheet(false)} aria-label={t('Close the menu','أغلق القائمة')}><X size={18}/></button></div>
+   <div className="adm-side-head"><button className="adm-icon adm-only-wide" onClick={toggleCollapsed} aria-label={collapsed?t('Expand the sidebar','وسّع الشريط الجانبي'):t('Collapse the sidebar','اطوِ الشريط الجانبي')} aria-expanded={!collapsed}>{collapsed?<PanelLeft size={18}/>:<PanelLeftClose size={18}/>}</button><button className="adm-icon adm-only-narrow" onClick={closeSheet} aria-label={t('Close the menu','أغلق القائمة')}><X size={18}/></button></div>
    <nav aria-label={t('Sections','الأقسام')}><ul>{visible.map(s=>{const Icon=s.icon;const current=section?.id===s.id;return <li key={s.id}><a href={s.path} className={current?'current':''} aria-current={current?'page':undefined} title={t(s.en,s.ar)} onClick={e=>go(e,ctx,s.path)}><Icon size={18} aria-hidden="true"/><span className="adm-label">{t(s.en,s.ar)}</span></a></li>;})}</ul></nav>
   </aside>
-  {sheet&&<button className="adm-scrim" aria-label={t('Close the menu','أغلق القائمة')} onClick={()=>setSheet(false)}/>}
+  {sheet&&<button className="adm-scrim" aria-label={t('Close the menu','أغلق القائمة')} onClick={closeSheet}/>}
   <div className="adm-body">
    <header className="adm-top">
-    <button className="adm-icon adm-only-narrow" onClick={()=>setSheet(true)} aria-label={t('Open the menu','افتح القائمة')} aria-controls="adm-side" aria-expanded={sheet}><Menu size={20}/></button>
+    <button id="adm-menu-btn" className="adm-icon adm-only-narrow" onClick={()=>setSheet(true)} aria-label={t('Open the menu','افتح القائمة')} aria-controls="adm-side" aria-expanded={sheet}><Menu size={20}/></button>
     <a className="adm-brand" href="/admin" onClick={e=>go(e,ctx,'/admin')}><UsamLogo variant="nav" size={26}/><span>Flowly</span></a>
     <span className={'adm-env '+ENV.toLowerCase()} title={t('Environment','البيئة')}>{ENV}</span>
     <span className="adm-grow"/>

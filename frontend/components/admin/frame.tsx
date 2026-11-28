@@ -39,9 +39,11 @@ export function useApi<T>(authed:Authed,url:string|null,t:(en:string,ar:string)=
 }
 
 /** One page (or one card) that fails to draw never takes the shell down: it shows an error state with a retry. */
-export class Boundary extends React.Component<{ctx:Ctx;children:React.ReactNode;compact?:boolean},{failed:boolean}>{
+export class Boundary extends React.Component<{ctx:Ctx;children:React.ReactNode;compact?:boolean;resetKey?:unknown},{failed:boolean}>{
  state={failed:false};
  static getDerivedStateFromError(){return {failed:true};}
+ // New data (a different resetKey, for example after a retry) gives the content another try.
+ componentDidUpdate(prev:{resetKey?:unknown}){if(this.state.failed&&prev.resetKey!==this.props.resetKey)this.setState({failed:false});}
  componentDidCatch(e:Error){console.warn('Admin section failed to draw:',e.name);}
  render(){
   if(!this.state.failed)return this.props.children;
