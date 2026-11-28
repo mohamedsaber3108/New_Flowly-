@@ -1,12 +1,19 @@
 """FLW-ENG-02: the notifications and permissions engines. Django signal -> event bus -> the existing mail code."""
 
+import importlib
 import logging
+import uuid
 
 import pytest
+from django.apps import apps as django_apps
 from rest_framework.test import APIClient
 from rest_framework_simplejwt.tokens import AccessToken
 
 from apps.core.permissions import ROLE_PERMISSIONS, STAFF_READ_PERMISSIONS
+from apps.engines import setup
+from apps.engines import signals as engine_signals
+from apps.engines.builtin import NotificationsEngine
+from apps.engines.event_bus import EventBus, _handlers
 from apps.engines.registry import EngineRegistry
 from apps.leads import services
 from apps.leads.models import Request
@@ -83,12 +90,117 @@ def test_a_failing_notification_does_not_break_the_caller_and_the_log_has_no_per
         assert private not in caplog.text
 
 
-def test_connecting_the_signals_twice_does_not_send_twice(settings, mailoutbox):
-    from apps.engines import signals  # noqa: F401 - importing again must not add a second receiver
+@pytest.fixture
+def restart_state():
+    """Let a test stop and start the engines for real, then put the running state back."""
+    engines, flag = dict(EngineRegistry._engines), setup._initialized
+    handlers = {k: list(v) for k, v in _handlers.items()}
+    yield
+    EngineRegistry.clear()
+    EngineRegistry._engines.update(engines)
+    EventBus.clear()
+    _handlers.update(handlers)
+    setup._initialized = flag
+    importlib.reload(engine_signals)  # same dispatch_uid: the receivers stay connected once
 
+
+def test_starting_the_engines_twice_for_real_gives_one_handler_one_receiver_and_one_mail(
+    restart_state, settings, mailoutbox
+):
     settings.TEAM_NOTIFY_EMAIL = ""
+    EngineRegistry.clear()  # a process that has not started the engines yet
+    EventBus.clear()
+    setup.reset_for_tests()
+    config = django_apps.get_app_config("engines")
+    config.ready()  # first start
+    config.ready()  # a second start (autoreload, a test runner)
+    importlib.reload(engine_signals)  # the receiver code runs again: the same dispatch_uid keeps it single
+    importlib.reload(engine_signals)
+    assert sorted(EngineRegistry.all()) == ["analytics", "audit", "leads", "notifications", "permissions"]
+    assert EventBus.get_handlers("request.created").count(NotificationsEngine.on_request_created) == 1
+    assert EventBus.get_handlers("request.status_changed").count(NotificationsEngine.on_request_status_changed) == 1
+    uids = [key[0] for key, *_ in request_created.receivers]
+    assert uids.count("engines.request_created") == 1
     request_created.send(sender=Request, req=make_request(), appointment=None)
-    assert len(mailoutbox) == 1
+    assert [m.to for m in mailoutbox] == [[VISITOR["email"]]]  # one receipt, once
+
+
+# --- the engine reports lost wiring (mail would silently stop) --------------------------------------------------------
+
+
+def engines_route():
+    client = APIClient()
+    client.credentials(HTTP_AUTHORIZATION=f"Bearer {AccessToken.for_user(OwnerFactory())}")
+    body = client.get("/api/v1/admin/engines/").json()["data"]
+    return {r["name"]: r for r in body["engines"]}
+
+
+def test_a_missing_bus_subscription_shows_notifications_as_error_on_the_route_and_others_stay_ok(restart_state):
+    _handlers["request.created"].remove(NotificationsEngine.on_request_created)
+    rows = engines_route()
+    assert rows["notifications"]["health"]["last_error"] == "RuntimeError"
+    assert all(r["health"]["last_error"] is None for name, r in rows.items() if name != "notifications")
+
+
+def test_the_status_subscription_is_checked_too(restart_state):
+    _handlers["request.status_changed"].remove(NotificationsEngine.on_request_status_changed)
+    assert engines_route()["notifications"]["health"]["last_error"] == "RuntimeError"
+
+
+def test_a_disconnected_signal_receiver_shows_notifications_as_error_on_the_route(restart_state):
+    request_status_changed.disconnect(dispatch_uid="engines.request_status_changed")
+    try:
+        assert engines_route()["notifications"]["health"]["last_error"] == "RuntimeError"
+    finally:
+        importlib.reload(engine_signals)  # connects it again
+    assert engines_route()["notifications"]["health"]["last_error"] is None
+
+
+def test_an_engine_that_was_never_started_is_not_listed_so_it_cannot_look_healthy(restart_state):
+    EngineRegistry.clear()
+    EventBus.clear()
+    assert "notifications" not in engines_route()
+
+
+# --- end to end: the real service the intake view uses ----------------------------------------------------------------
+
+
+def signature(outbox):
+    return [(m.subject, tuple(m.to)) for m in outbox]
+
+
+def test_create_request_sends_the_same_mails_as_the_direct_call_with_the_flag_on(payload, settings, mailoutbox):
+    settings.TEAM_NOTIFY_EMAIL = "team@example.test,second@example.test"
+    req, appointment = services.create_request({**payload, "requestKey": uuid.uuid4()})
+    via_bus = signature(mailoutbox)
+    mailoutbox.clear()
+    services.notify_new_request(req, appointment)  # the call that create_request made before the engines existed
+    before = signature(mailoutbox)
+    assert via_bus == before
+    assert len(via_bus) == 2 and via_bus[0][1] == (payload["email"],)  # the receipt to the visitor first
+    assert via_bus[1][1] == ("team@example.test", "second@example.test")  # one alert to the whole team list
+    assert via_bus[0][0] == "We received your Flowly request" and via_bus[1][0].startswith("New Flowly request ")
+
+
+def test_create_request_sends_no_team_alert_with_the_flag_off(payload, settings, mailoutbox):
+    settings.TEAM_NOTIFY_EMAIL = ""
+    services.create_request({**payload, "requestKey": uuid.uuid4()})
+    assert signature(mailoutbox) == [("We received your Flowly request", (payload["email"],))]
+
+
+def test_one_status_change_sends_what_it_sent_before(payload, settings, mailoutbox):
+    settings.TEAM_NOTIFY_EMAIL = ""
+    req, _ = services.create_request({**payload, "requestKey": uuid.uuid4()})
+    mailoutbox.clear()
+    services.update_request(req, status="in_review", actor=StaffFactory())
+    via_bus = signature(mailoutbox)
+    mailoutbox.clear()
+    services.send_status_email(req)  # the call update_request made before the engines existed
+    assert via_bus == signature(mailoutbox)
+    assert via_bus == [(f"Update on your Flowly request {req.reference}", (payload["email"],))]
+    mailoutbox.clear()
+    services.update_request(req, status="in_review", actor=StaffFactory())  # same status again: nothing is sent
+    assert mailoutbox == []
 
 
 # --- permissions engine -----------------------------------------------------------------------------------------------

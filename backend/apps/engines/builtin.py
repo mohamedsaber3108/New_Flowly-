@@ -54,10 +54,21 @@ class NotificationsEngine(BaseEngine):
         services.send_status_email(req)
 
     def check(self):
+        """Error when mail would silently stop: a template is missing, the bus handlers are not subscribed (engine not
+        started, or unsubscribed), or the signal receivers are not connected."""
         from django.template.loader import get_template
+
+        from . import signals
+        from .event_bus import EventBus
 
         for template in self.TEMPLATES:
             get_template(template)  # raises when a mail template is missing
+        if self.on_request_created not in EventBus.get_handlers("request.created"):
+            raise RuntimeError("notifications: not subscribed to request.created")
+        if self.on_request_status_changed not in EventBus.get_handlers("request.status_changed"):
+            raise RuntimeError("notifications: not subscribed to request.status_changed")
+        if not signals.receivers_connected():
+            raise RuntimeError("notifications: signal receivers are not connected")
 
 
 class PermissionsEngine(BaseEngine):
