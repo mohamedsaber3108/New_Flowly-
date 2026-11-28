@@ -46,6 +46,7 @@ INSTALLED_APPS = [
     "apps.leads",
     "apps.security",
     "apps.audit",
+    "apps.engines",
 ]
 
 MIDDLEWARE = [
