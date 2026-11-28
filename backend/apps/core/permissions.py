@@ -32,6 +32,35 @@ class IsOwnerOrStaff(BasePermission):
         return allowed
 
 
+# resource:action names for the web admin's read-only staff API (FLW-ADM-01). Every role below may read every
+# resource today; narrowing a role later is a one-line change here, checked on the server for every call.
+STAFF_READ_PERMISSIONS = frozenset(
+    {"leads:read", "analytics:read", "users:read", "audit:read", "security:read", "settings:read", "engines:read"}
+)
+ROLE_PERMISSIONS = {"owner": STAFF_READ_PERMISSIONS, "staff": STAFF_READ_PERMISSIONS, "viewer": STAFF_READ_PERMISSIONS}
+
+
+class StaffReadPermission(BasePermission):
+    """Read-only staff API: a team role that holds the view's `required_permission` ("audit:read")."""
+
+    message = "Team access is required."
+
+    def has_permission(self, request, view):
+        user = request.user
+        granted = (
+            STAFF_READ_PERMISSIONS
+            if getattr(user, "is_superuser", False)
+            else ROLE_PERMISSIONS.get(getattr(user, "role", None), frozenset())
+        )
+        # Same role rule as IsTeamReadOrWrite. These views define no write method, so an owner or staff call with a
+        # write method gets 405 from DRF; a viewer gets 403 first.
+        roles = READ_ROLES if request.method in SAFE_METHODS else TEAM_ROLES
+        allowed = has_role(user, roles) and getattr(view, "required_permission", None) in granted
+        if not allowed:
+            _audit_denied(request, view)
+        return allowed
+
+
 class IsTeamReadOrWrite(BasePermission):
     """Viewers may read; only owner/staff may modify."""
 

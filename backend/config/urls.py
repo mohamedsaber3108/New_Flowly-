@@ -8,6 +8,7 @@ from drf_spectacular.views import SpectacularAPIView, SpectacularRedocView, Spec
 
 from apps.accounts.urls import auth_patterns, user_patterns
 from apps.accounts.views import PortalView
+from apps.core.staff_urls import staff_patterns
 from apps.core.views import HealthView
 from apps.leads import legacy_views
 from apps.leads.urls import legacy_patterns, v1_patterns
@@ -19,6 +20,7 @@ api_v1 = [
     path("auth/", include(auth_patterns)),
     path("users/", include(user_patterns)),
     path("", include(v1_patterns)),
+    path("", include(staff_patterns)),
 ]
 
 urlpatterns = [

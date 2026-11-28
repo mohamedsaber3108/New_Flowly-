@@ -43,6 +43,18 @@ ROUTES = [
     ("v1-detail-get", "get", "/api/v1/admin/requests/{ref}/", "team_read", None),
     ("v1-detail-patch", "patch", "/api/v1/admin/requests/{ref}/", "team_write", PATCH_BODY),
     ("v1-stats-get", "get", "/api/v1/admin/stats/", "team_read", None),
+    # FLW-ADM-01: the read-only staff API for the web admin. Viewer reads; a write method is never allowed.
+    ("staff-leads-get", "get", "/api/v1/admin/leads/", "team_read", None),
+    ("staff-lead-detail-get", "get", "/api/v1/admin/leads/{ref}/", "team_read", None),
+    ("staff-kpis-get", "get", "/api/v1/admin/kpis/", "team_read", None),
+    ("staff-team-get", "get", "/api/v1/admin/team/", "team_read", None),
+    ("staff-audit-get", "get", "/api/v1/admin/audit/", "team_read", None),
+    ("staff-security-get", "get", "/api/v1/admin/security/", "team_read", None),
+    ("staff-settings-get", "get", "/api/v1/admin/settings/", "team_read", None),
+    ("staff-engines-get", "get", "/api/v1/admin/engines/", "team_read", None),
+    ("staff-leads-post", "post", "/api/v1/admin/leads/", "team_write", {"status": "confirmed"}),
+    ("staff-team-patch", "patch", "/api/v1/admin/team/", "team_write", {"role": "owner"}),
+    ("staff-audit-delete", "delete", "/api/v1/admin/audit/", "team_write", None),
     ("v1-dashboard-get", "get", "/api/v1/dashboard/", "customer", None),
     ("v1-mine-get", "get", "/api/v1/requests/mine/", "customer", None),
     ("v1-mine-detail-get", "get", "/api/v1/requests/mine/{ref}/", "customer", None),
@@ -112,7 +124,21 @@ def test_matrix(route, caller, ref, settings):
         assert_refusal_message(response, url)
 
 
-@pytest.mark.parametrize("url", ["/api/admin/requests", "/api/v1/admin/requests/", "/api/v1/admin/stats/"])
+@pytest.mark.parametrize(
+    "url",
+    [
+        "/api/admin/requests",
+        "/api/v1/admin/requests/",
+        "/api/v1/admin/stats/",
+        "/api/v1/admin/leads/",
+        "/api/v1/admin/kpis/",
+        "/api/v1/admin/team/",
+        "/api/v1/admin/audit/",
+        "/api/v1/admin/security/",
+        "/api/v1/admin/settings/",
+        "/api/v1/admin/engines/",
+    ],
+)
 def test_allowed_team_reads_return_200(url, settings):
     settings.ALLOW_SHARED_ADMIN_TOKEN = True
     for caller in ("viewer", "staff", "owner", "admin_token"):
