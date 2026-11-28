@@ -32,7 +32,7 @@ const BASE = `http://127.0.0.1:${server.address().port}`;
 const browser = await chromium.launch({executablePath, headless: true, args: ['--no-sandbox']});
 
 const routes = ['/', '/services', '/services/ai-erp', '/industries', '/government', '/about', '/approach', '/engagement',
-  '/insights', '/start', '/consultation', '/contact', '/status', '/privacy', '/team'];
+  '/insights', '/start', '/consultation', '/contact', '/status', '/privacy', '/admin/classic'];
 const results = [];
 for (const lang of ['en', 'ar']) {
   const ctx = await browser.newContext({viewport: {width: 1366, height: 900}});
@@ -80,7 +80,7 @@ for (const lang of ['en', 'ar']) {
 }
 // Header on a 360 px wide phone: the logo must not push the page wider or the controls off screen.
 for (const lang of ['en', 'ar']) {
-  for (const route of ['/', '/services', '/team']) {
+  for (const route of ['/', '/services', '/admin/classic']) {
     const label = `360px header ${route} [${lang === 'ar' ? 'Arabic' : 'English'}]`;
     const ctx = await browser.newContext({viewport: {width: 360, height: 740}});
     await ctx.addInitScript(l => { try { localStorage.setItem('flowly-language', l); } catch {} }, lang);
