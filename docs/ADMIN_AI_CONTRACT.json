@@ -1,0 +1,275 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "usam://admin-ai-contract/v1",
+  "title": "USAM admin AI contract",
+  "description": "One contract for all 10 sites. Source: UIUX_ADMIN_ENGINES_PLAN-2.md part 3 and 4. Each site implements it in its own stack. No secrets: only env var NAMES appear here.",
+  "version": "1.0.0",
+  "env": {
+    "ADMIN_AI_ENABLED": "Kill switch. Default off in production. Unreadable value means off. Off returns 503 before any model call.",
+    "AI_DAILY_BUDGET_USD": "Site daily budget. Warn at 80 percent, stop at 100 percent (HTTP 429).",
+    "ADMIN_AI_OPERATOR_ENABLED": "Name used by E-USAM operator_policy.py. E-USAM keeps it; other sites use ADMIN_AI_ENABLED."
+  },
+  "limits": {
+    "maxToolCallsPerRun": 6,
+    "maxRowsPerRead": 50,
+    "requestsPer10Min": 30,
+    "requestsPerDay": 200,
+    "proposalTtlMinutes": 10,
+    "stepUpFreshLoginMinutes": 10,
+    "promptRetentionDays": 30,
+    "auditRetentionMonths": 12
+  },
+  "endpoints": {
+    "chat": {"method": "POST", "path": "/admin/ai/chat", "auth": "staff session + role with ai:use + fresh MFA"},
+    "proposalConfirm": {"method": "POST", "path": "/admin/ai/proposals/{id}/confirm", "phase": "ADM-AI-02"},
+    "proposalReject": {"method": "POST", "path": "/admin/ai/proposals/{id}/reject", "phase": "ADM-AI-02"},
+    "tools": {"method": "GET", "path": "/admin/ai/tools", "note": "Returns only tools the caller may use."},
+    "engines": {"method": "GET", "path": "/api/admin/engines", "auth": "staff only"}
+  },
+  "riskLevels": {
+    "read": {"execution": "auto", "confirmation": false, "stepUp": false, "phase": "ADM-AI-01", "note": "Source shown in the reply."},
+    "write": {"execution": "proposal", "confirmation": true, "stepUp": false, "phase": "ADM-AI-02", "note": "Draft, publish, flag, role change below super_admin."},
+    "money": {"execution": "proposal", "confirmation": true, "stepUp": true, "phase": "ADM-AI-02", "note": "Refunds, prices, credits, payouts."},
+    "destructive": {"execution": "proposal", "confirmation": true, "stepUp": true, "phase": "ADM-AI-02", "note": "Delete, role grant to super_admin, MFA reset, PII export."}
+  },
+  "humanOnly": {
+    "description": "Never offered as tools.",
+    "items": ["sign_contract", "release_escrow", "final_dispute_ruling", "change_verification_level", "view_secrets"]
+  },
+  "$defs": {
+    "riskLevel": {"type": "string", "enum": ["read", "write", "money", "destructive"]},
+    "toolName": {"type": "string", "pattern": "^[a-z][a-z0-9_]{2,63}$"},
+    "isoDate": {"type": "string", "format": "date-time"},
+    "tool": {
+      "type": "object",
+      "description": "One entry in the per-site tool registry.",
+      "required": ["name", "description", "kind", "required_permission", "needs_step_up", "needs_confirm", "max_rows", "input_schema", "output_schema", "phase"],
+      "additionalProperties": false,
+      "properties": {
+        "name": {"$ref": "#/$defs/toolName"},
+        "description": {"type": "string", "minLength": 1, "maxLength": 300},
+        "kind": {"$ref": "#/$defs/riskLevel"},
+        "required_permission": {"type": "string", "pattern": "^[a-z_]+:[a-z_]+$", "description": "resource:action, checked server-side."},
+        "needs_step_up": {"type": "boolean"},
+        "needs_confirm": {"type": "boolean"},
+        "max_rows": {"type": "integer", "minimum": 1, "maximum": 50},
+        "phase": {"type": "string", "enum": ["ADM-AI-01", "ADM-AI-02"]},
+        "input_schema": {"type": "object", "description": "A JSON Schema object for the tool args. Must set additionalProperties false."},
+        "output_schema": {"type": "object", "description": "A JSON Schema object for the tool result. Allow-listed columns only."}
+      },
+      "allOf": [
+        {"if": {"properties": {"kind": {"const": "read"}}}, "then": {"properties": {"needs_confirm": {"const": false}, "needs_step_up": {"const": false}, "phase": {"const": "ADM-AI-01"}}}},
+        {"if": {"properties": {"kind": {"const": "write"}}}, "then": {"properties": {"needs_confirm": {"const": true}, "phase": {"const": "ADM-AI-02"}}}},
+        {"if": {"properties": {"kind": {"enum": ["money", "destructive"]}}}, "then": {"properties": {"needs_confirm": {"const": true}, "needs_step_up": {"const": true}, "phase": {"const": "ADM-AI-02"}}}}
+      ]
+    },
+    "toolList": {
+      "type": "object",
+      "description": "Response of GET /admin/ai/tools.",
+      "required": ["version", "tools"],
+      "additionalProperties": false,
+      "properties": {
+        "version": {"type": "string"},
+        "tools": {"type": "array", "items": {"$ref": "#/$defs/tool"}}
+      }
+    },
+    "chatRequest": {
+      "type": "object",
+      "required": ["message"],
+      "additionalProperties": false,
+      "properties": {
+        "message": {"type": "string", "minLength": 1, "maxLength": 4000},
+        "conversation_id": {"type": ["string", "null"]},
+        "locale": {"type": "string", "enum": ["ar", "en"]}
+      }
+    },
+    "toolCall": {
+      "type": "object",
+      "required": ["call_id", "tool", "kind", "args", "status"],
+      "additionalProperties": false,
+      "properties": {
+        "call_id": {"type": "string"},
+        "tool": {"$ref": "#/$defs/toolName"},
+        "kind": {"$ref": "#/$defs/riskLevel"},
+        "args": {"type": "object"},
+        "status": {"type": "string", "enum": ["ran", "proposed", "rejected", "failed"]},
+        "result": {"type": ["object", "array", "null"]},
+        "source": {"type": "string", "description": "Where the data came from, for read tools."},
+        "proposal_id": {"type": ["string", "null"]}
+      }
+    },
+    "chatResponse": {
+      "type": "object",
+      "required": ["ai_run_id", "reply", "tool_calls", "usage"],
+      "additionalProperties": false,
+      "properties": {
+        "ai_run_id": {"type": "string"},
+        "reply": {"type": "string"},
+        "tool_calls": {"type": "array", "maxItems": 6, "items": {"$ref": "#/$defs/toolCall"}},
+        "proposals": {"type": "array", "items": {"$ref": "#/$defs/proposal"}},
+        "usage": {
+          "type": "object",
+          "required": ["input_tokens", "output_tokens", "cost_usd", "daily_budget_used_pct"],
+          "additionalProperties": false,
+          "properties": {
+            "input_tokens": {"type": "integer", "minimum": 0},
+            "output_tokens": {"type": "integer", "minimum": 0},
+            "cost_usd": {"type": "number", "minimum": 0},
+            "daily_budget_used_pct": {"type": "number", "minimum": 0}
+          }
+        }
+      }
+    },
+    "proposal": {
+      "type": "object",
+      "description": "ADM-AI-02. A write, money or destructive tool call waits here until an admin confirms.",
+      "required": ["id", "admin_id", "role", "tool", "kind", "args_json", "args_hash", "diff_preview", "status", "created_at", "expires_at", "needs_step_up", "ai_run_id"],
+      "additionalProperties": false,
+      "properties": {
+        "id": {"type": "string"},
+        "admin_id": {"type": "string"},
+        "role": {"type": "string"},
+        "tool": {"$ref": "#/$defs/toolName"},
+        "kind": {"enum": ["write", "money", "destructive"]},
+        "args_json": {"type": "object"},
+        "args_hash": {"type": "string", "pattern": "^sha256:[a-f0-9]{64}$"},
+        "diff_preview": {"type": "object"},
+        "status": {"type": "string", "enum": ["pending", "confirmed", "rejected", "expired", "failed"]},
+        "needs_step_up": {"type": "boolean"},
+        "created_at": {"$ref": "#/$defs/isoDate"},
+        "expires_at": {"$ref": "#/$defs/isoDate"},
+        "confirmed_at": {"oneOf": [{"$ref": "#/$defs/isoDate"}, {"type": "null"}]},
+        "result_json": {"type": ["object", "null"]},
+        "ai_run_id": {"type": "string"}
+      }
+    },
+    "confirmRequest": {
+      "type": "object",
+      "description": "Server re-checks role, step-up, args schema, args_hash and expiry. The model cannot change args after preview.",
+      "required": ["args_hash"],
+      "additionalProperties": false,
+      "properties": {
+        "args_hash": {"type": "string", "pattern": "^sha256:[a-f0-9]{64}$"}
+      }
+    },
+    "errorResponse": {
+      "type": "object",
+      "required": ["error", "request_id"],
+      "additionalProperties": false,
+      "properties": {
+        "error": {"type": "string", "enum": ["ai_disabled", "forbidden", "step_up_required", "rate_limited", "over_budget", "proposal_expired", "proposal_altered", "invalid_args", "unknown_tool"]},
+        "message": {"type": "string"},
+        "request_id": {"type": "string"},
+        "reset_at": {"oneOf": [{"$ref": "#/$defs/isoDate"}, {"type": "null"}]}
+      },
+      "note": "ai_disabled=503, rate_limited and over_budget=429, forbidden=403, step_up_required=401."
+    },
+    "aiRun": {
+      "type": "object",
+      "description": "One row per chat request. Prompts and replies kept 30 days with PII masked.",
+      "required": ["id", "admin_id", "model", "prompt_version", "tool_names", "input_tokens", "output_tokens", "cost_usd", "latency_ms", "outcome", "at"],
+      "additionalProperties": false,
+      "properties": {
+        "id": {"type": "string"},
+        "admin_id": {"type": "string"},
+        "model": {"type": "string"},
+        "prompt_version": {"type": "string"},
+        "tool_names": {"type": "array", "items": {"$ref": "#/$defs/toolName"}},
+        "input_tokens": {"type": "integer"},
+        "output_tokens": {"type": "integer"},
+        "cost_usd": {"type": "number"},
+        "latency_ms": {"type": "integer"},
+        "outcome": {"type": "string", "enum": ["ok", "blocked", "rate_limited", "over_budget", "error"]},
+        "at": {"$ref": "#/$defs/isoDate"}
+      }
+    },
+    "auditEntry": {
+      "type": "object",
+      "description": "Append-only. One row per write, export and AI tool call. DB role has no UPDATE or DELETE on the table.",
+      "required": ["id", "at", "actor_id", "actor_role", "action", "resource", "resource_id", "request_id", "source"],
+      "additionalProperties": false,
+      "properties": {
+        "id": {"type": "string"},
+        "at": {"$ref": "#/$defs/isoDate"},
+        "actor_id": {"type": "string"},
+        "actor_role": {"type": "string"},
+        "action": {"type": "string"},
+        "resource": {"type": "string"},
+        "resource_id": {"type": ["string", "null"]},
+        "before_hash": {"type": ["string", "null"]},
+        "after_hash": {"type": ["string", "null"]},
+        "diff": {"type": ["object", "null"]},
+        "reason": {"type": ["string", "null"]},
+        "request_id": {"type": "string"},
+        "ip_prefix": {"type": ["string", "null"]},
+        "source": {"type": "string", "enum": ["ui", "api", "ai"]},
+        "ai_run_id": {"type": ["string", "null"]}
+      },
+      "if": {"properties": {"source": {"const": "ai"}}},
+      "then": {"required": ["ai_run_id"], "properties": {"ai_run_id": {"type": "string"}}}
+    },
+    "engineStatus": {
+      "type": "object",
+      "required": ["name", "description", "version", "enabled", "health"],
+      "additionalProperties": false,
+      "properties": {
+        "name": {"type": "string"},
+        "description": {"type": "string"},
+        "version": {"type": "string"},
+        "enabled": {"type": "boolean"},
+        "health": {
+          "type": "object",
+          "required": ["last_ok_at", "last_error"],
+          "additionalProperties": false,
+          "properties": {
+            "last_ok_at": {"oneOf": [{"$ref": "#/$defs/isoDate"}, {"type": "null"}]},
+            "last_error": {"type": ["string", "null"]}
+          }
+        },
+        "subscribed_events": {"type": "array", "items": {"type": "string", "pattern": "^[a-z]+(\\.[a-z_]+)+$"}}
+      }
+    },
+    "enginesResponse": {
+      "type": "object",
+      "description": "GET /api/admin/engines. Staff only. Event names are noun.past_verb.",
+      "required": ["engines", "generated_at"],
+      "additionalProperties": false,
+      "properties": {
+        "generated_at": {"$ref": "#/$defs/isoDate"},
+        "engines": {"type": "array", "items": {"$ref": "#/$defs/engineStatus"}}
+      }
+    }
+  },
+  "readToolsPhase1": {
+    "description": "ADM-AI-01 starter names so all 10 Leads use the same words. A site adds only those it has data for.",
+    "tools": [
+      {"name": "get_kpi_summary", "kind": "read", "required_permission": "analytics:read"},
+      {"name": "list_users", "kind": "read", "required_permission": "users:read"},
+      {"name": "get_user", "kind": "read", "required_permission": "users:read"},
+      {"name": "list_audit_events", "kind": "read", "required_permission": "audit:read"},
+      {"name": "get_engines_status", "kind": "read", "required_permission": "engines:read"},
+      {"name": "get_ai_usage", "kind": "read", "required_permission": "ai:read"},
+      {"name": "list_feature_flags", "kind": "read", "required_permission": "flags:read"}
+    ]
+  },
+  "writeToolsPhase2": {
+    "description": "ADM-AI-02 names. Each ships in its own PR with tests.",
+    "tools": [
+      {"name": "set_feature_flag", "kind": "write", "required_permission": "flags:write"},
+      {"name": "publish_content", "kind": "write", "required_permission": "content:write"},
+      {"name": "change_user_role", "kind": "write", "required_permission": "users:write"},
+      {"name": "issue_refund", "kind": "money", "required_permission": "orders:refund"},
+      {"name": "delete_user", "kind": "destructive", "required_permission": "users:delete"},
+      {"name": "reset_staff_mfa", "kind": "destructive", "required_permission": "security:mfa_reset"}
+    ]
+  },
+  "requiredTests": [
+    "kill switch returns 503 before any model call",
+    "role without permission gets no tool in the list",
+    "confirm of an expired or altered proposal fails",
+    "over cap returns 429 with reset time",
+    "secrets never appear in tool output (snapshot)",
+    "injection text inside data does not trigger a write",
+    "audit row exists for every tool call, with source ai and ai_run_id"
+  ]
+}

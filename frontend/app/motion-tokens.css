@@ -1,0 +1,32 @@
+/* USAM motion tokens. Same values as motion-tokens.json.
+   Source: UIUX_ADMIN_ENGINES_PLAN.md 1.1 and 2.6. Distances are kit defaults. */
+:root {
+  --usam-motion-duration-hover: 160ms;
+  --usam-motion-duration-page-fade: 250ms;
+  --usam-motion-duration-page-fade-admin: 150ms;
+  --usam-motion-duration-dialog: 200ms;
+  --usam-motion-duration-sidebar: 250ms;
+  --usam-motion-duration-stagger: 40ms;
+  --usam-motion-duration-chart-draw: 600ms;
+  --usam-motion-duration-hero: 5000ms;
+
+  --usam-motion-easing-standard: cubic-bezier(0.22, 1, 0.36, 1);
+  --usam-motion-easing-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+
+  --usam-motion-distance-rise: 8px;
+  --usam-motion-distance-slide: 16px;
+  --usam-motion-dialog-scale-from: 0.96;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --usam-motion-duration-hover: 0.01ms;
+    --usam-motion-duration-page-fade: 0.01ms;
+    --usam-motion-duration-page-fade-admin: 0.01ms;
+    --usam-motion-duration-dialog: 0.01ms;
+    --usam-motion-duration-sidebar: 0.01ms;
+    --usam-motion-duration-stagger: 0.01ms;
+    --usam-motion-duration-chart-draw: 0.01ms;
+    --usam-motion-duration-hero: 0.01ms;
+  }
+}
