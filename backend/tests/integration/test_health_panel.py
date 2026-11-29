@@ -143,7 +143,7 @@ def test_ages_come_from_the_files(settings, tmp_path):
     set_age(stamp, 5)
     exports = tmp_path / "exports"
     exports.mkdir()
-    old, new = exports / "old.jsonl", exports / "new.jsonl"
+    old, new = exports / "audit-2026-01-01.jsonl", exports / "audit-2026-01-02.jsonl"
     old.write_text("x")
     new.write_text("x")
     set_age(old, 50)
@@ -155,6 +155,39 @@ def test_ages_come_from_the_files(settings, tmp_path):
     assert body["git_sha"] == SHA[:7]
     assert body["backup_age_hours"] == pytest.approx(5, abs=0.1)
     assert body["audit_export_age_hours"] == pytest.approx(2, abs=0.1)
+
+
+def test_only_the_export_files_count_for_the_export_age(settings, tmp_path):
+    export = tmp_path / "audit-2026-01-01.jsonl"
+    export.write_text("x")
+    set_age(export, 30)
+    for name in ("audit-2026-01-01.jsonl.sha256", "notes.txt", "audit-latest.jsonl", "backup.dump"):
+        other = tmp_path / name
+        other.write_text("x")
+        set_age(other, 1)  # newer, but not an export file
+    settings.AUDIT_EXPORT_DIR = str(tmp_path)
+    body = as_user(OwnerFactory()).get(URL).json()["data"]
+    assert body["audit_export_age_hours"] == pytest.approx(30, abs=0.1)
+
+
+def test_a_folder_with_only_other_files_is_unknown(settings, tmp_path):
+    (tmp_path / "audit-2026-01-01.jsonl.sha256").write_text("x")
+    settings.AUDIT_EXPORT_DIR = str(tmp_path)
+    assert as_user(OwnerFactory()).get(URL).json()["data"]["audit_export_age_hours"] == "unknown"
+
+
+def test_a_file_dated_in_the_future_is_unknown_not_zero(settings, tmp_path):
+    stamp = tmp_path / "backup.stamp"
+    stamp.write_text("ok")
+    set_age(stamp, -5)  # 5 hours ahead of the clock
+    export = tmp_path / "audit-2026-01-01.jsonl"
+    export.write_text("x")
+    set_age(export, -1)
+    settings.FLOWLY_BACKUP_STAMP = str(stamp)
+    settings.AUDIT_EXPORT_DIR = str(tmp_path)
+    body = as_user(OwnerFactory()).get(URL).json()["data"]
+    assert body["backup_age_hours"] == "unknown"
+    assert body["audit_export_age_hours"] == "unknown"
 
 
 @pytest.mark.parametrize(

@@ -40,14 +40,13 @@ else
   PREVIOUS="uploaded-tree"
   echo "No git repository in ${APP_DIR}: deploying the files already on disk (uploaded copy)."
 fi
-# FLW-ADM-11: tell the app which commit is deployed (shown by /health/). One line in backend/.env, replaced on every
-# run; the file is rewritten in place so its owner and mode stay. gunicorn is restarted below and reads it.
-if [ -f "$BACKEND_DIR/.env" ]; then
-  FLOWLY_SHA="$(as_app git -C "$APP_DIR" rev-parse --short=7 HEAD 2>/dev/null || echo unknown)"
-  ENV_TMP="$(mktemp)"
-  { grep -v '^FLOWLY_GIT_SHA=' "$BACKEND_DIR/.env" || true; echo "FLOWLY_GIT_SHA=${FLOWLY_SHA}"; } > "$ENV_TMP"
-  cat "$ENV_TMP" > "$BACKEND_DIR/.env"
-  rm -f "$ENV_TMP"
+# FLW-ADM-11: tell the app which commit is deployed (shown by /health/). set-git-sha.sh keeps one FLOWLY_GIT_SHA line
+# in backend/.env (validated sha, temp file next to .env, same mode and owner, atomic rename; a read error stops the
+# deploy and leaves .env untouched). gunicorn is restarted below and reads it. No git repo (uploaded tree): skipped.
+if FLOWLY_SHA="$(as_app git -C "$APP_DIR" rev-parse --short=7 HEAD 2>/dev/null)"; then
+  bash "$APP_DIR/deploy/set-git-sha.sh" "$BACKEND_DIR/.env" "$FLOWLY_SHA"
+else
+  echo "No git commit here: FLOWLY_GIT_SHA not updated (/health/ shows unknown)."
 fi
 # Build the frontend from this commit first. At this point only the code on disk has changed (git checkout/pull).
 # The venv, the database, static files, the served frontend and the services are untouched, so a failed build

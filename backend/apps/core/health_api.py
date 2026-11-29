@@ -24,6 +24,7 @@ from apps.leads.auth import TeamJWTAuthentication
 UNKNOWN = "unknown"
 SHORT_SHA = 7
 _HEX = re.compile(r"^[0-9a-f]{7,40}$")
+EXPORT_PATTERN = "audit-????-??-??.jsonl"  # what `manage.py export_audit_log` writes (next to a .sha256 file)
 _REF = re.compile(r"^refs/[A-Za-z0-9_./-]{1,200}$")
 
 
@@ -64,13 +65,17 @@ def mail_mode_name():
 
 
 def _age_hours(timestamp):
-    if timestamp is None:
+    """Hours since a file time. A time in the future (clock skew) is "unknown", never 0.0."""
+    seconds = timezone.now().timestamp() - timestamp
+    if seconds < 0:
         return UNKNOWN
-    return round(max(0.0, timezone.now().timestamp() - timestamp) / 3600, 1)
+    return round(seconds / 3600, 1)
 
 
 def backup_age_hours():
-    """Age of the file named by FLOWLY_BACKUP_STAMP (its modified time). "unknown" when unset or missing."""
+    """Hours since the modified time of the file named by FLOWLY_BACKUP_STAMP (mtime only, the content is not read).
+
+    "unknown" when unset, missing or dated in the future."""
     path = getattr(settings, "FLOWLY_BACKUP_STAMP", "")
     if not path:
         return UNKNOWN
@@ -81,9 +86,11 @@ def backup_age_hours():
 
 
 def audit_export_age_hours():
-    """Age of the newest file in AUDIT_EXPORT_DIR. "unknown" when the folder is missing or empty."""
+    """Hours since the newest export file (audit-YYYY-MM-DD.jsonl, as export_audit_log writes) in AUDIT_EXPORT_DIR.
+
+    Other files, and the .sha256 files, do not count. "unknown" when none, or the newest is dated in the future."""
     try:
-        times = [p.stat().st_mtime for p in Path(settings.AUDIT_EXPORT_DIR).iterdir() if p.is_file()]
+        times = [p.stat().st_mtime for p in Path(settings.AUDIT_EXPORT_DIR).glob(EXPORT_PATTERN) if p.is_file()]
     except OSError:
         return UNKNOWN
     return _age_hours(max(times)) if times else UNKNOWN
