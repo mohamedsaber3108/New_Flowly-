@@ -115,6 +115,25 @@
  .adm-top{padding:8px 12px}#adm-main{padding:16px 14px 40px}
  .adm-label-wide,.adm-palette-btn kbd{display:none}
 }
+/* leads table (FLW-ADM-03): sticky header inside its own scroll box, row menu, column list */
+.adm-tablewrap{max-block-size:68vh;overflow:auto;border:1px solid var(--line);border-radius:10px;background:var(--surface)}
+.adm-tablewrap .adm-table{border:0;border-radius:0;overflow:visible}
+.adm-tablewrap thead th{position:sticky;inset-block-start:0;z-index:2;background:var(--soft)}
+.adm-tablewrap:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.adm-toolbar{display:flex;justify-content:flex-end;margin-block-end:8px}
+.adm-popwrap{position:relative;display:inline-block}
+.adm-pop{position:absolute;inset-inline-end:0;inset-block-start:calc(100% + 4px);z-index:20;background:var(--surface);border:1px solid var(--line);border-radius:10px;box-shadow:var(--shadow);padding:10px;display:grid;gap:8px;min-inline-size:180px;animation:adm-in var(--usam-motion-duration-dialog) var(--usam-motion-easing-standard)}
+.adm-pop label{display:flex;gap:8px;align-items:center;font-size:13px}
+.adm-actcell{inline-size:56px;text-align:end}
+.adm-linkbtn svg{vertical-align:middle}
+.adm-emptyrow td{padding:0}
+/* KPI cards and role matrix */
+.adm-kpi-head{display:flex;justify-content:space-between;align-items:start;gap:8px}
+.adm-chart{margin-block:8px;direction:ltr}
+.adm-matrix{margin-block-start:28px}
+.adm-matrix h2{font-size:16px;margin:0 0 10px}
+.adm-yes{color:#067647;font-weight:700}.adm-no{color:var(--muted)}
+@media(prefers-reduced-motion:reduce){.adm-pop{animation:none}}
 /* reduced motion: the skeleton shimmer and the entrance animations stop (kept last so it wins) */
 @media(prefers-reduced-motion:reduce){.adm-skel i{animation:none;background:var(--soft)}#adm-main,.adm-menu,.adm-palette{animation:none}}
 @media(max-width:480px){.adm-user .adm-btn{max-inline-size:120px;overflow:hidden;text-overflow:ellipsis}.adm-env{font-size:9px;letter-spacing:.04em;padding:2px 5px}}

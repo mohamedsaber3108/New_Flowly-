@@ -7,6 +7,7 @@ import type {Authed} from './session';
 export type Api<T>={state:'loading'|'ok'|'error'|'forbidden';data?:T;message?:string;requestId?:string;fetchedAt?:number;refreshFailed?:boolean;status?:number};
 export type Ctx={lang:number;t:(en:string,ar:string)=>string;num:(n:number)=>string;navigate:(href:string,replace?:boolean)=>void;authed:Authed;search:URLSearchParams;setParams:(changes:Record<string,string|null>,resetPage?:boolean)=>void;role:string};
 const REQUEST_ID='X-Request-ID';
+export const when=(ctx:Ctx,iso:string|null|undefined)=>iso?new Date(iso).toLocaleString(ctx.lang?'ar-EG':'en-GB',{timeZone:'Africa/Cairo'}):'—';
 
 /** GET a JSON route of the staff API. Data is the envelope's `data`. Keeps the last good data when a refresh fails. */
 export function useApi<T>(authed:Authed,url:string|null,t:(en:string,ar:string)=>string,fallback?:(r:Response)=>Promise<T|null>):[Api<T>,()=>void]{

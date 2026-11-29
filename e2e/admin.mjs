@@ -24,6 +24,7 @@ assert(fs.existsSync(path.join(dist, 'index.html')), 'Build first: ' + dist);
 // ---- fake staff API ------------------------------------------------------------------------------------------------
 const USERS = {'owner@example.test': 'owner', 'staff@example.test': 'staff', 'viewer@example.test': 'viewer'};
 const fail = new Set();
+let lastLeads = '';
 const STATUSES = ['pending_review', 'in_review', 'confirmed'];
 const LEADS = Array.from({length: 25}, (_, i) => ({reference: `FLW-20261104-${(i + 1).toString(16).toUpperCase().padStart(8, '0')}`,
   name: `Person ${i + 1}`, organization: `Org ${i + 1}`, email: `p${i + 1}@example.test`, status: STATUSES[i % 3], created_at: new Date(Date.UTC(2026, 10, 1 + (i % 20), 9, 0)).toISOString(),
@@ -38,6 +39,9 @@ function api(req, url, role) {
     win_rate_by_source: section({sources: fail.has('kpi-shape') ? [null] : [{source: 'direct', total: 25, won: 0, lost: 0, rate: null}]}), stale: section({count: 4, days: 7})});
   if (p === '/api/v1/admin/leads/') {
     let rows = LEADS.filter(r => (!q.get('status') || r.status === q.get('status')) && (!q.get('search') || (r.organization + r.reference).toLowerCase().includes(q.get('search').toLowerCase())));
+    const ord = q.get('ordering') || '';
+    const field = ord.replace(/^-/, '');
+    if (['created_at', 'status', 'quote_status', 'next_follow_up'].includes(field)) rows = [...rows].sort((a, b) => String(a[field]).localeCompare(String(b[field])) * (ord.startsWith('-') ? -1 : 1) || a.reference.localeCompare(b.reference));
     const page = Number(q.get('page') || 1), size = 20;
     return guard('leads') || ok({count: rows.length, page, total_pages: Math.max(1, Math.ceil(rows.length / size)), results: rows.slice((page - 1) * size, page * size)});
   }
@@ -61,6 +65,8 @@ const server = http.createServer(async (req, res) => {
   const cookie = /sid=(\w+)/.exec(req.headers.cookie || '')?.[1] || '';
   const send = (status, body, headers = {}) => { res.writeHead(status, {'Content-Type': 'application/json', 'X-Request-ID': 'req-' + Math.random().toString(16).slice(2, 10), ...headers}); res.end(JSON.stringify(body)); };
   if (url.pathname === '/__fail') { url.searchParams.get('clear') ? fail.clear() : fail.add(url.searchParams.get('name')); return send(200, {fail: [...fail]}); }
+  if (url.pathname === '/__last') return send(200, {leads: lastLeads});
+  if (url.pathname === '/api/v1/admin/leads/') lastLeads = url.search;
   if (url.pathname === '/api/health') return send(200, {sharedAdminToken: false});
   if (url.pathname === '/api/v1/auth/login/') {
     let raw = ''; for await (const c of req) raw += c; const b = JSON.parse(raw || '{}');
@@ -258,9 +264,11 @@ for (const lang of ['en', 'ar']) {
     assert.equal(await page.locator('.adm-side').count(), 1, 'the shell is still there');
     await page.request.get(BASE + '/__fail?clear=1');
     await page.locator('#adm-main .adm-btn', {hasText: ar ? 'تحديث' : 'Refresh'}).click();
-    await page.waitForFunction(() => !document.querySelector('.adm-fail') && document.querySelector('.adm-card table'), null, {timeout: 8000});
+    await page.waitForFunction(() => !document.querySelector('.adm-fail') && document.querySelectorAll('.adm-kpi').length === 6, null, {timeout: 8000});
     assert.equal(await page.locator('.adm-fail').count(), 0, 'no error left');
-    assert.match(await page.locator('.adm-card', {hasText: 'direct'}).innerText(), /direct/);
+    const win = page.locator('.adm-kpi').nth(4);
+    await win.locator('button[aria-pressed]').click();
+    assert.match(await win.locator('table').innerText(), /direct/);
   });
 
   for (const variant of ['settings-error', 'settings-partial', 'settings-missing']) {
@@ -323,6 +331,154 @@ for (const lang of ['en', 'ar']) {
     assert.equal(await page.locator('.adm-side').getAttribute('inert') !== null, true, 'closed again');
     assert.equal(await page.evaluate(() => document.activeElement?.id), 'adm-menu-btn', 'focus is back on the menu button');
   }, {width: 800, height: 900});
+
+  // ---- FLW-ADM-03: leads table, KPI cards, team and roles -------------------------------------------------------------
+  await journey('leads table: sort, filter and page live in the URL and Back undoes each one; unknown sort field is dropped', lang, async page => {
+    await signIn(page);
+    await page.goto(BASE + '/admin/leads', {waitUntil: 'networkidle'});
+    await page.waitForSelector('.adm-leads tbody tr');
+    const sortBtns = page.locator('.adm-leads thead th button');
+    assert.equal(await page.locator('.adm-leads thead th[aria-sort="descending"]').count(), 1, 'default: newest first');
+    await sortBtns.nth(0).click();
+    await page.waitForFunction(() => location.search === '?ordering=created_at');
+    assert.equal(await page.locator('.adm-leads thead th[aria-sort="ascending"]').count(), 1);
+    await sortBtns.nth(1).click();
+    await page.waitForFunction(() => location.search === '?ordering=status');
+    await page.locator('.adm-filters select').first().selectOption('confirmed');
+    await page.waitForFunction(() => location.search.includes('status=confirmed'));
+    await page.goBack(); await page.waitForFunction(() => location.search === '?ordering=status');
+    await page.goBack(); await page.waitForFunction(() => location.search === '?ordering=created_at');
+    await page.goBack(); await page.waitForFunction(() => location.search === '');
+    // page 2 is a history entry too
+    await page.locator('.adm-pager button').last().click();
+    await page.waitForFunction(() => location.search === '?page=2');
+    await page.waitForFunction(() => document.querySelectorAll('.adm-leads tbody tr').length === 5, null, {timeout: 5000});
+    await page.goBack(); await page.waitForFunction(() => location.search === '');
+    await page.waitForFunction(() => document.querySelectorAll('.adm-leads tbody tr').length === 20);
+    // a field that is not on the whitelist never reaches the server
+    await page.goto(BASE + '/admin/leads?ordering=-internal_note', {waitUntil: 'networkidle'});
+    await page.waitForSelector('.adm-leads tbody tr');
+    const last = await (await page.request.get(BASE + '/__last')).json();
+    assert.match(last.leads, /ordering=-created_at/);
+    assert.doesNotMatch(last.leads, /internal_note/);
+  });
+
+  await journey('leads table: sticky header, column visibility, row menu opens the detail, empty row', lang, async page => {
+    await signIn(page);
+    await page.goto(BASE + '/admin/leads', {waitUntil: 'networkidle'});
+    await page.waitForSelector('.adm-leads tbody tr');
+    assert.equal(await page.locator('.adm-leads thead th').first().evaluate(el => getComputedStyle(el).position), 'sticky');
+    const headers = () => page.locator('.adm-leads thead th').count();
+    const before = await headers();
+    await page.locator('.adm-toolbar .adm-btn').click();
+    await page.locator('.adm-pop input:not(:checked)').first().check();
+    assert.equal(await headers(), before + 1, 'a column was added');
+    await page.locator('.adm-pop input:checked').first().uncheck();
+    assert.equal(await headers(), before, 'and removed again');
+    await page.keyboard.press('Escape');
+    assert.equal(await page.locator('.adm-pop').count(), 0, 'Escape closes the column list');
+    await page.locator('.adm-actcell button').first().click();
+    assert.equal(await page.locator('[role="menu"] [role="menuitem"]').count(), 2);
+    await page.locator('[role="menu"] [role="menuitem"]').first().click();
+    await page.waitForFunction(() => location.search.includes('ref=FLW-'));
+    await page.waitForSelector('.adm-detail h2');
+    await page.goto(BASE + '/admin/leads?q=zzzz-no-match', {waitUntil: 'networkidle'});
+    await page.waitForSelector('.adm-emptyrow');
+    assert.equal(await page.locator('.adm-emptyrow').count(), 1, 'one empty row, not a blank table');
+  });
+
+  await journey('leads table: failed list shows the error with request id and no rows', lang, async page => {
+    await signIn(page);
+    await page.request.get(BASE + '/__fail?name=leads');
+    await page.goto(BASE + '/admin/leads', {waitUntil: 'networkidle'});
+    await page.waitForSelector('.adm-notice.error');
+    assert.match(await page.locator('.adm-notice.error').innerText(), /req-[0-9a-f]+/);
+    assert.equal(await page.locator('.adm-leads tbody tr').count(), 0);
+  });
+
+  await journey('leads table is mirrored in Arabic: the first column starts on the right', lang, async page => {
+    await signIn(page);
+    await page.goto(BASE + '/admin/leads', {waitUntil: 'networkidle'});
+    await page.waitForSelector('.adm-leads tbody tr');
+    const x = await page.locator('.adm-leads thead th').evaluateAll(ths => ths.map(t => t.getBoundingClientRect().left));
+    if (ar) assert(x[0] > x[x.length - 1], 'first column is the right-most in Arabic: ' + x); else assert(x[0] < x[x.length - 1], 'first column is the left-most in English: ' + x);
+    assert.equal(await page.locator('.adm-leads').evaluate(el => getComputedStyle(el).direction), ar ? 'rtl' : 'ltr');
+  });
+
+  await journey('export CSV is for the owner only', lang, async page => {
+    const exportBtn = () => page.locator('.adm-head .adm-btn', {hasText: ar ? 'تصدير' : 'Export'});
+    await signIn(page, 'owner@example.test');
+    await page.goto(BASE + '/admin/leads', {waitUntil: 'networkidle'});
+    await page.waitForSelector('.adm-leads');
+    assert.equal(await exportBtn().count(), 1, 'owner can export');
+    for (const who of ['staff@example.test', 'viewer@example.test']) {
+      await page.locator('.adm-user > button').click();
+      await page.locator('[role="menuitem"]').click();
+      await signIn(page, who);
+      await page.goto(BASE + '/admin/leads', {waitUntil: 'networkidle'});
+      await page.waitForSelector('.adm-leads');
+      assert.equal(await exportBtn().count(), 0, who + ' has no export');
+    }
+  });
+
+  await journey('KPI cards: six cards with definition, source and time; chart has a table alternative', lang, async page => {
+    await signIn(page);
+    await page.waitForSelector('.adm-kpi .adm-def');
+    assert.equal(await page.locator('.adm-kpi').count(), 6);
+    assert.equal(await page.locator('.adm-kpi .adm-def time').count(), 6, 'each card shows when it was updated');
+    assert.match(await page.locator('.adm-kpi .adm-def').first().innerText(), /Definition text\./);
+    const card = page.locator('.adm-kpi').nth(1);
+    await card.locator('.recharts-wrapper').waitFor({timeout: 8000});
+    assert.equal(await card.locator('table').count(), 0, 'chart first');
+    const toggle = card.locator('button[aria-pressed]');
+    assert.equal(await toggle.getAttribute('aria-pressed'), 'false');
+    await toggle.click();
+    assert.equal(await toggle.getAttribute('aria-pressed'), 'true');
+    assert.equal(await card.locator('table tbody tr').count(), 3, 'the table has the same 3 stages');
+    assert.equal(await card.locator('.recharts-wrapper').count(), 0);
+    await toggle.click();
+    await card.locator('.recharts-wrapper').waitFor();
+  });
+
+  await journey('KPI: a failed card shows an error and never 0; the others keep their numbers', lang, async page => {
+    await signIn(page);
+    await page.request.get(BASE + '/__fail?name=kpi-section');
+    await page.reload({waitUntil: 'networkidle'});
+    await page.waitForSelector('.adm-kpi');
+    const failed = page.locator('.adm-kpi', {has: page.locator('.adm-fail[role="alert"]')});
+    assert.equal(await failed.count(), 1);
+    assert.equal(await failed.locator('.adm-big').count(), 0, 'no number element in a failed card');
+    assert.equal(await failed.locator('button[aria-pressed]').count(), 0);
+    assert.equal(await page.locator('.adm-kpi .adm-big').count() >= 2, true, 'other cards still show numbers');
+  });
+
+  await journey('KPI numbers and charts do not animate under reduced motion', lang, async page => {
+    await signIn(page);
+    await page.waitForSelector('.adm-kpi .adm-big');
+    assert.match((await page.locator('.adm-kpi .adm-big').first().innerText()).trim(), /^(25|٢٥)$/, 'final number at once');
+    assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--usam-motion-duration-chart-draw').trim()), '.01ms', 'token');
+    await page.locator('.adm-kpi').nth(1).locator('.recharts-wrapper').waitFor();
+    assert.equal(await page.locator('.adm-kpi').nth(1).locator('.recharts-bar-rectangle').count() > 0, true, 'bars are drawn at once');
+  }, {width: 1366, height: 900}, {reducedMotion: 'reduce'});
+
+  await journey('KPI number counts up from the motion token when motion is allowed (control)', lang, async page => {
+    await signIn(page);
+    await page.waitForSelector('.adm-kpi .adm-big');
+    // The build minifies 600ms to .6s; both are the same token.
+    assert.match(await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--usam-motion-duration-chart-draw').trim()), /^(600ms|\.6s|0\.6s)$/, 'token');
+    await page.waitForFunction(() => /^(25|٢٥)$/.test(document.querySelector('.adm-kpi .adm-big')?.textContent.trim() || ''), null, {timeout: 4000});
+  }, {width: 1366, height: 900}, {reducedMotion: 'no-preference'});
+
+  await journey('team page: list from the API, read-only, with the role matrix (owner, staff, viewer)', lang, async page => {
+    await signIn(page);
+    await page.goto(BASE + '/admin/team', {waitUntil: 'networkidle'});
+    await page.waitForSelector('.adm-matrix table');
+    assert.equal(await page.locator('.adm-table').first().locator('tbody tr').count(), 3, 'three people');
+    assert.equal(await page.locator('main button:not(.adm-btn)').count(), 0, 'no write controls');
+    assert.equal(await page.locator('.adm-matrix thead th').count(), 4, 'action + 3 roles');
+    const rows = await page.locator('.adm-matrix tbody tr').evaluateAll(trs => trs.map(tr => [...tr.querySelectorAll('td')].map(td => td.querySelector('.adm-yes') ? 1 : 0)));
+    assert.deepEqual(rows, [[1, 1, 1], [1, 1, 0], [1, 1, 0], [1, 0, 0], [1, 0, 0]], 'matrix: owner, staff, viewer');
+  });
 
   await journey('end session returns to sign-in', lang, async page => {
     await signIn(page);

@@ -3,18 +3,15 @@
 // shows real states only: no fake data. Filters live in the URL (a history entry each), so Back works.
 import React,{useState} from 'react';
 import {Download} from 'lucide-react';
-import {Boundary,Empty,Forbidden,Notice,PageFrame,Pager,Part,Query,Skeleton,go,useApi,type Ctx} from './frame';
+import {Boundary,Empty,Forbidden,Notice,PageFrame,Pager,Part,Query,Skeleton,go,useApi,when,type Ctx} from './frame';
+import {quoteAr,roleAr,statusAr,statuses} from './labels';
+import LeadsTable,{safeOrdering,type Lead} from './LeadsTable';
+export {Overview} from './kpi';
 
 type Page<T>={count:number;page:number;total_pages:number;results:T[]};
-const statuses=[['pending_review','Pending review'],['in_review','In review'],['needs_information','Needs information'],['proposal_preparing','Proposal preparing'],['proposal_sent','Proposal sent'],['confirmed','Confirmed'],['completed','Completed'],['declined','Declined'],['canceled','Canceled']];
 // Arabic for the same statuses and history events (a native reader should check the wording).
-const statusAr:Record<string,string>={pending_review:'بانتظار المراجعة',in_review:'قيد المراجعة',needs_information:'نحتاج معلومات',proposal_preparing:'جارٍ إعداد العرض',proposal_sent:'تم إرسال العرض',confirmed:'مؤكد',completed:'مكتمل',declined:'تعذّر التنفيذ',canceled:'ملغي'};
-const quoteAr:Record<string,string>={none:'بلا عرض',sent:'أُرسل عرض',accepted:'عرض مقبول',lost:'عرض خاسر'};
-const roleAr:Record<string,string>={owner:'مالك',staff:'فريق',viewer:'مشاهد'};
 const eventAr:Record<string,string>={submitted:'تم الإرسال',status_changed:'تغيّرت الحالة',note_updated:'تحديث الملاحظة',assigned:'تم التعيين',pipeline_updated:'تحديث داخلي'};
 const auditActions=['auth.login','auth.login_failed','user.create','user.role_change','user.suspend','user.reactivate','user.delete','request.status_change','request.assign','request.note','request.pipeline','export.requests_csv','export.audit_log','settings.change','mfa.enrol_started','mfa.enrol_confirmed','mfa.recovery_used','mfa.reset','signin.locked','signin.unlocked','tokens.revoked','access.denied'];
-const stageLabel=(ctx:Ctx,value:string,label:string)=>ctx.lang?statusAr[value]||quoteAr[value]||label:label;
-const when=(ctx:Ctx,iso:string|null|undefined)=>iso?new Date(iso).toLocaleString(ctx.lang?'ar-EG':'en-GB',{timeZone:'Africa/Cairo'}):'—';
 const qs=(o:Record<string,string|null|undefined>)=>{const p=new URLSearchParams();Object.entries(o).forEach(([k,v])=>{if(v)p.set(k,v);});return p.toString();};
 
 function Filters({ctx,children,onSubmit}:{ctx:Ctx;children:React.ReactNode;onSubmit?:()=>void}){return <form className="adm-filters" role="search" aria-label={ctx.t('Filters','عوامل التصفية')} onSubmit={e=>{e.preventDefault();onSubmit?.();}}>{children}</form>;}
@@ -27,53 +24,29 @@ function SearchBox({ctx,param='q',label}:{ctx:Ctx;param?:string;label:string}){
 
 // --- Overview: KPI numbers (matrix ADM-02). Each shows its definition, period and time; a failed one shows no number. ---
 type Sec={error:boolean;definition?:string;period?:string;as_of?:string;message?:string};
-type Kpis={error:boolean;requests_per_stage:Sec&{total:number;stages:{value:string;label:string;count:number}[];quote_stages:{value:string;label:string;count:number}[]};time_to_first_reply:Sec&{median_hours:number|null;replied:number;waiting:number};win_rate_by_source:Sec&{sources:{source:string;total:number;won:number;lost:number;rate:number|null}[]};stale:Sec&{count:number;days:number}};
 // The card body is a function, so it only runs when the section is good, and a field that is missing or the wrong
 // shape is caught here: the card shows its own error and the rest of the page keeps working.
 function Card({ctx,title,sec,children}:{ctx:Ctx;title:string;sec:Sec|undefined|null;children:()=>React.ReactNode}){
  const failed=<p className="adm-fail" role="alert">{ctx.t('This number could not be loaded.','تعذّر تحميل هذا الرقم.')}</p>;
  return <section className="adm-card" aria-label={title}><h2>{title}</h2>{!sec||sec.error?failed:<Boundary ctx={ctx} compact resetKey={sec}><Part render={children}/><p className="adm-def">{sec.definition} <em>{sec.period}</em>{sec.as_of&&<> · <time dateTime={sec.as_of}>{when(ctx,sec.as_of)}</time></>}</p></Boundary>}</section>;
 }
-export function Overview({ctx}:{ctx:Ctx}){
- const {t,num}=ctx;
- const [api,retry]=useApi<Kpis>(ctx.authed,'/api/v1/admin/kpis/',t);
- return <PageFrame ctx={ctx} title={t('Overview','نظرة عامة')} crumbs={[{label:'Flowly'},{label:t('Overview','نظرة عامة')}]} actions={<button className="adm-btn" onClick={retry}>{t('Refresh','تحديث')}</button>}>
-  <Query api={api} ctx={ctx} retry={retry}>{k=><div className="adm-grid">
-   <Card ctx={ctx} title={t('Requests per stage','الطلبات حسب المرحلة')} sec={k.requests_per_stage}>{()=><>
-    <table className="adm-table"><caption className="adm-sr">{t('Requests per stage','الطلبات حسب المرحلة')}</caption><thead><tr><th scope="col">{t('Stage','المرحلة')}</th><th scope="col">{t('Requests','الطلبات')}</th></tr></thead><tbody>{k.requests_per_stage.stages?.map(s=><tr key={s.value}><th scope="row">{stageLabel(ctx,s.value,s.label)}</th><td><span className="adm-bar" style={{inlineSize:(k.requests_per_stage.total?Math.round(s.count*100/k.requests_per_stage.total):0)+'%'}} aria-hidden="true"/> {num(s.count)}</td></tr>)}</tbody></table>
-   </>}</Card>
-   <Card ctx={ctx} title={t('Time to first reply','زمن أول رد')} sec={k.time_to_first_reply}>{()=><>
-    <p className="adm-big">{k.time_to_first_reply.median_hours===null?<span>{t('No replies yet','لا ردود بعد')}</span>:<>{num(k.time_to_first_reply.median_hours)} <small>{t('hours (median)','ساعة (وسيط)')}</small></>}</p>
-    <p>{num(k.time_to_first_reply.replied)} {t('answered','تم الرد')} · {num(k.time_to_first_reply.waiting)} {t('waiting','بالانتظار')}</p>
-   </>}</Card>
-   <Card ctx={ctx} title={t('Win rate per source','نسبة الفوز حسب المصدر')} sec={k.win_rate_by_source}>{()=><>
-    {k.win_rate_by_source.sources?.length?<table className="adm-table"><thead><tr><th scope="col">{t('Source','المصدر')}</th><th scope="col">{t('Requests','الطلبات')}</th><th scope="col">{t('Won / lost','فوز / خسارة')}</th><th scope="col">{t('Rate','النسبة')}</th></tr></thead><tbody>{k.win_rate_by_source.sources.map(s=><tr key={s.source}><th scope="row"><bdi dir="ltr">{s.source}</bdi></th><td>{num(s.total)}</td><td>{num(s.won)} / {num(s.lost)}</td><td>{s.rate===null?t('not decided','لم يُحسم'):num(s.rate)+'%'}</td></tr>)}</tbody></table>:<p>{t('No requests yet.','لا طلبات بعد.')}</p>}
-   </>}</Card>
-   <Card ctx={ctx} title={t('Stale requests','طلبات متوقفة')} sec={k.stale}>{()=><>
-    <p className="adm-big">{num(k.stale.count)} <small>{t('open, unchanged for '+k.stale.days+' days','مفتوحة بلا تغيير منذ '+num(k.stale.days)+' أيام')}</small></p>
-    <a href="/admin/leads" onClick={e=>go(e,ctx,'/admin/leads')}>{t('Open the leads','افتح الطلبات')}</a>
-   </>}</Card>
-  </div>}</Query>
- </PageFrame>;
-}
 
 // --- Leads ---------------------------------------------------------------------------------------------------------
-type Lead={reference:string;name:string;organization:string;email:string;status:string;created_at:string;quote_status?:string;source?:string;next_follow_up?:string|null;first_reply_at?:string|null};
 type LegacyRow=Lead&{details:string;kind:string;audience:string;internal_note:string;date:string|null;time:string|null};
 type Detail={reference:string;kind:string;audience:string;name:string;email:string;organization:string;details:Record<string,unknown>;status:string;internal_note:string;created_at:string;assigned_to:string|null;appointment:{date:string;time:string;status:string}|null;events:{event_type:string;status:string|null;actor:string|null;created_at:string}[]};
 const PAGE=20;
 export function Leads({ctx}:{ctx:Ctx}){
  const {t,search}=ctx;
  const page=Math.max(1,Number(search.get('page'))||1);
- const q=search.get('q')||'',status=search.get('status')||'',quote=search.get('quote_status')||'',ordering=search.get('ordering')||'-created_at',ref=search.get('ref')||'';
+ const q=search.get('q')||'',status=search.get('status')||'',quote=search.get('quote_status')||'',ordering=safeOrdering(search.get('ordering')),ref=search.get('ref')||'';
  const url='/api/v1/admin/leads/?'+qs({search:q,status,quote_status:quote,ordering,page:String(page),page_size:String(PAGE)});
  // Until the new list route is deployed (404), fall back to the list the old console used, filtered here in the browser.
  const legacy=async():Promise<Page<Lead>|null>=>{const r=await ctx.authed('/api/admin/requests');if(!r.ok)return null;const d=await r.json() as {requests:LegacyRow[]};const all=d.requests.filter(x=>(!status||x.status===status)&&(!q||[x.reference,x.name,x.organization,x.email,x.kind].join(' ').toLowerCase().includes(q.toLowerCase())));return {count:all.length,page,total_pages:Math.max(1,Math.ceil(all.length/PAGE)),results:all.slice((page-1)*PAGE,page*PAGE)};};
  const [api,retry]=useApi<Page<Lead>>(ctx.authed,url,t,legacy);
  const readOnly=ctx.role==='viewer';
  async function exportCsv(){const r=await ctx.authed('/api/admin/requests');if(!r.ok)return;const rows=(await r.json() as {requests:LegacyRow[]}).requests;const columns=['reference','created_at','kind','audience','name','email','organization','status','date','time','details','internal_note'] as const;const safe=(x:unknown)=>{let s=String(x??'');if(/^[\s]*[=+@\-\t\r]/.test(s))s="'"+s;return '"'+s.replaceAll('"','""')+'"';};const csv='\uFEFF'+[columns.join(','),...rows.map(x=>columns.map(k=>safe(x[k])).join(','))].join('\r\n');const a=document.createElement('a'),u=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'}));a.href=u;a.download='Flowly-requests.csv';a.click();URL.revokeObjectURL(u);}
- const sortHref=(field:string)=>ordering===field?'-'+field:field;
- return <PageFrame ctx={ctx} title={t('Leads','الطلبات')} crumbs={[{label:'Flowly',href:'/admin'},{label:t('Leads','الطلبات')}]} actions={<><button className="adm-btn" onClick={retry}>{t('Refresh','تحديث')}</button><button className="adm-btn" onClick={()=>void exportCsv()}><Download size={15} aria-hidden="true"/> {t('Export CSV','تصدير CSV')}</button></>}>
+ const canExport=ctx.role==='owner';// the viewer and the staff role get no export (the server checks too)
+ return <PageFrame ctx={ctx} title={t('Leads','الطلبات')} crumbs={[{label:'Flowly',href:'/admin'},{label:t('Leads','الطلبات')}]} actions={<><button className="adm-btn" onClick={retry}>{t('Refresh','تحديث')}</button>{canExport&&<button className="adm-btn" onClick={()=>void exportCsv()}><Download size={15} aria-hidden="true"/> {t('Export CSV','تصدير CSV')}</button>}</>}>
   <Filters ctx={ctx}>
    <SearchBox ctx={ctx} label={t('Search requests','ابحث في الطلبات')}/>
    <Select ctx={ctx} label={t('Status','الحالة')} param="status" options={statuses.map(([v,l])=>[v,ctx.lang?statusAr[v]:l])}/>
@@ -81,9 +54,8 @@ export function Leads({ctx}:{ctx:Ctx}){
   </Filters>
   <div className={'adm-split'+(ref?' has-detail':'')}>
    <div>
-    <Query api={api} ctx={ctx} retry={retry} isEmpty={d=>d.results.length===0} empty={<Empty ctx={ctx} title={t('No matching requests.','لا توجد طلبات مطابقة.')}>{t('Change or clear the filters.','غيّر عوامل التصفية أو أزلها.')}</Empty>}>{d=><>
-     <table className="adm-table adm-leads"><caption className="adm-sr">{t('Requests','الطلبات')}</caption><thead><tr><th scope="col">{t('Request','الطلب')}</th><th scope="col"><button type="button" className="adm-linkbtn" onClick={()=>ctx.setParams({ordering:sortHref('created_at')})}>{t('Created','التاريخ')}{ordering==='created_at'?' ↑':ordering==='-created_at'?' ↓':''}</button></th><th scope="col">{t('Status','الحالة')}</th><th scope="col">{t('Quote','العرض')}</th></tr></thead>
-      <tbody>{d.results.map(r=><tr key={r.reference} className={ref===r.reference?'active':''}><th scope="row"><a href={'/admin/leads?'+qs({ref:r.reference})} onClick={e=>{go(e,ctx,'/admin/leads?'+qs({...Object.fromEntries(search),ref:r.reference}));}}><strong>{r.organization||r.name}</strong><small><bdi dir="ltr">{r.reference}</bdi></small></a></th><td>{when(ctx,r.created_at)}</td><td><span className="adm-pill">{ctx.lang?statusAr[r.status]||r.status:statuses.find(s=>s[0]===r.status)?.[1]||r.status}</span></td><td>{r.quote_status?(ctx.lang?quoteAr[r.quote_status]:r.quote_status):'—'}</td></tr>)}</tbody></table>
+    <Query api={api} ctx={ctx} retry={retry}>{d=><>
+     <LeadsTable ctx={ctx} rows={d.results} ordering={ordering} activeRef={ref}/>
      <Pager ctx={ctx} page={d.page} pages={d.total_pages} count={d.count}/>
     </>}</Query>
    </div>
@@ -133,7 +105,28 @@ export function Team({ctx}:{ctx:Ctx}){
    <tbody>{d.results.map(m=><tr key={m.uuid}><th scope="row"><strong>{m.full_name||'—'}</strong><small><bdi dir="ltr">{m.email}</bdi></small></th><td>{ctx.lang?roleAr[m.role]||m.role:m.role}{!m.is_active&&<> · {t('inactive','غير نشط')}</>}</td><td>{m.mfa_enabled?t('On','مفعّل'):t('Off','غير مفعّل')}</td><td>{when(ctx,m.last_login)}</td></tr>)}</tbody></table>
    <Pager ctx={ctx} page={d.page} pages={d.total_pages} count={d.count}/>
   </>}</Query>
+  <RoleMatrix ctx={ctx}/>
  </PageFrame>;
+}
+// The role matrix is read only and mirrors the server rules (FL-07, apps/core/permissions.py and the section list in AdminApp):
+// the server checks every call; this table only explains who can do what.
+const MATRIX:[string,string,boolean,boolean,boolean][]=[
+ ['See overview, leads and settings','عرض النظرة العامة والطلبات والإعدادات',true,true,true],
+ ['Change a request status or note','تغيير حالة الطلب أو ملاحظته',true,true,false],
+ ['Engines and AI','المحرّكات والذكاء الاصطناعي',true,true,false],
+ ['Export requests (CSV)','تصدير الطلبات (CSV)',true,false,false],
+ ['Team and roles, audit, security','الفريق والأدوار والتدقيق والأمان',true,false,false],
+];
+function RoleMatrix({ctx}:{ctx:Ctx}){
+ const {t}=ctx;
+ const mark=(b:boolean)=><span className={b?'adm-yes':'adm-no'}><span aria-hidden="true">{b?'✓':'—'}</span><span className="adm-sr">{b?t('allowed','مسموح'):t('not allowed','غير مسموح')}</span></span>;
+ return <section className="adm-matrix" aria-labelledby="adm-matrix-h">
+  <h2 id="adm-matrix-h">{t('Role matrix','مصفوفة الأدوار')}</h2>
+  <table className="adm-table"><caption className="adm-sr">{t('What each role can do','ما يستطيعه كل دور')}</caption>
+   <thead><tr><th scope="col">{t('Action','الإجراء')}</th><th scope="col">{t('Owner','مالك')}</th><th scope="col">{t('Staff','فريق')}</th><th scope="col">{t('Viewer','مشاهد')}</th></tr></thead>
+   <tbody>{MATRIX.map(([en,ar,o,s,v])=><tr key={en}><th scope="row">{t(en,ar)}</th><td>{mark(o)}</td><td>{mark(s)}</td><td>{mark(v)}</td></tr>)}</tbody></table>
+  <p className="adm-note">{t('Read only. Roles are changed outside this page for now.','للقراءة فقط. تُغيَّر الأدوار خارج هذه الصفحة حاليًا.')}</p>
+ </section>;
 }
 
 // --- Audit ---------------------------------------------------------------------------------------------------------
