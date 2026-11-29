@@ -12,7 +12,7 @@ export default function KpiChart({data,label,rtl,animate,ms,unit}:{data:Point[];
     <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="var(--line)"/>
     <XAxis dataKey="name" reversed={rtl} tick={{fontSize:11}} interval={0}/>
     <YAxis orientation={rtl?'right':'left'} allowDecimals={false} tick={{fontSize:11}} unit={unit} width={40}/>
-    <Tooltip/>
+    <Tooltip formatter={(v)=>unit&&v!==null&&v!==undefined?String(v)+unit:v}/>
     <Bar dataKey="value" fill="var(--accent)" radius={[4,4,0,0]} isAnimationActive={animate} animationDuration={ms}/>
    </BarChart>
   </ResponsiveContainer>

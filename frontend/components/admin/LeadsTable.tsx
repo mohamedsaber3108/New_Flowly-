@@ -4,7 +4,8 @@
 // (a history entry, so Back works) and the page fetches the new order. Only whitelisted fields can be sorted.
 // Rows added or removed are animated by auto-animate, which is switched off under reduced motion. Read only: the
 // row menu opens a detail or copies the reference; it writes nothing.
-import React,{useEffect,useMemo,useState} from 'react';
+import React,{useEffect,useLayoutEffect,useMemo,useRef,useState} from 'react';
+import {createPortal} from 'react-dom';
 import {columnVisibilityFeature,createColumnHelper,rowSortingFeature,tableFeatures,useTable,type ColumnVisibilityState,type SortingState} from '@tanstack/react-table';
 import {useAutoAnimate} from '@formkit/auto-animate/react';
 import {ArrowDown,ArrowUp,ArrowUpDown,Columns3,MoreHorizontal} from 'lucide-react';
@@ -27,21 +28,65 @@ const features=tableFeatures({rowSortingFeature,columnVisibilityFeature});
 const helper=createColumnHelper<typeof features,Lead>();
 const NO_ROWS:Lead[]=[];
 
+/** The row action menu. It is drawn in a portal on the page body with fixed position, so the scroll box around the
+ *  table never cuts it. Keyboard: focus moves to the first item on open, Arrow Up/Down (wrapping), Home, End, Escape
+ *  closes and returns focus to the button, Tab closes. */
+function RowMenu({label,items}:{label:string;items:{label:string;run:()=>void}[]}){
+ const [open,setOpen]=useState(false);
+ const [pos,setPos]=useState<{top:number;left:number}|null>(null);
+ const btn=useRef<HTMLButtonElement>(null),menu=useRef<HTMLDivElement>(null);
+ const close=(back:boolean)=>{setOpen(false);setPos(null);if(back)btn.current?.focus();};
+ const place=()=>{
+  if(!btn.current||!menu.current)return;
+  const b=btn.current.getBoundingClientRect(),w=menu.current.offsetWidth,h=menu.current.offsetHeight;
+  const rtl=getComputedStyle(document.documentElement).direction==='rtl';
+  const left=Math.max(4,Math.min(window.innerWidth-w-4,rtl?b.left:b.right-w));
+  const below=b.bottom+4,top=below+h>window.innerHeight-4?Math.max(4,b.top-4-h):below;
+  setPos({top,left});
+ };
+ useLayoutEffect(()=>{if(open)place();},[open]);// eslint-disable-line react-hooks/exhaustive-deps
+ useEffect(()=>{if(pos)menu.current?.querySelector<HTMLElement>('[role=menuitem]')?.focus({preventScroll:true});},[pos===null]);// eslint-disable-line react-hooks/exhaustive-deps
+ useEffect(()=>{
+  if(!open)return;
+  const away=(e:MouseEvent)=>{const n=e.target as Node;if(!menu.current?.contains(n)&&!btn.current?.contains(n))close(false);};
+  // The menu follows its button when the page scrolls or the window changes size.
+  document.addEventListener('mousedown',away);window.addEventListener('resize',place);window.addEventListener('scroll',place,true);
+  return()=>{document.removeEventListener('mousedown',away);window.removeEventListener('resize',place);window.removeEventListener('scroll',place,true);};
+ },[open]);// eslint-disable-line react-hooks/exhaustive-deps
+ function onKey(e:React.KeyboardEvent){
+  const els=Array.from(menu.current?.querySelectorAll<HTMLElement>('[role=menuitem]')||[]);
+  const i=els.indexOf(document.activeElement as HTMLElement);
+  const to=(n:number)=>{e.preventDefault();els[(n+els.length)%els.length]?.focus();};
+  if(e.key==='ArrowDown')to(i+1);
+  else if(e.key==='ArrowUp')to(i-1);
+  else if(e.key==='Home')to(0);
+  else if(e.key==='End')to(els.length-1);
+  else if(e.key==='Escape'){e.preventDefault();e.stopPropagation();close(true);}
+  else if(e.key==='Tab')close(false);
+ }
+ return <>
+  <button ref={btn} type="button" className="adm-icon" aria-haspopup="menu" aria-expanded={open} aria-label={label} onClick={()=>open?close(false):setOpen(true)} onKeyDown={e=>{if(e.key==='ArrowDown'&&!open){e.preventDefault();setOpen(true);}}}><MoreHorizontal size={16} aria-hidden="true"/></button>
+  {open&&createPortal(<div ref={menu} className="adm-pop adm-rowmenu" role="menu" tabIndex={-1} aria-label={label} onKeyDown={onKey} style={{position:'fixed',top:pos?.top??0,left:pos?.left??0,insetInlineEnd:'auto',insetBlockStart:'auto',visibility:pos?'visible':'hidden'}}>
+   {items.map(it=><button key={it.label} type="button" role="menuitem" className="adm-btn" tabIndex={-1} onClick={()=>{close(true);it.run();}}>{it.label}</button>)}
+  </div>,document.body)}
+ </>;
+}
+
 export default function LeadsTable({ctx,rows,ordering,activeRef}:{ctx:Ctx;rows:Lead[]|undefined;ordering:string;activeRef:string}){
  const {t}=ctx;
  const sorting=useMemo(()=>toSorting(safeOrdering(ordering)),[ordering]);
  const [visibility,setVisibility]=useState<ColumnVisibilityState>({source:false,next_follow_up:false});
- const [open,setOpen]=useState<string|null>(null),[cols,setCols]=useState(false);
+ const [cols,setCols]=useState(false);
  const [body,enableAnimation]=useAutoAnimate<HTMLTableSectionElement>({duration:150});
  useEffect(()=>{enableAnimation(!reducedMotion());},[enableAnimation]);
  // Close the row menu or the column list with Escape or a click elsewhere.
  useEffect(()=>{
-  if(!open&&!cols)return;
-  const key=(e:KeyboardEvent)=>{if(e.key==='Escape'){setOpen(null);setCols(false);}};
-  const click=(e:MouseEvent)=>{if(!(e.target as HTMLElement).closest('.adm-popwrap')){setOpen(null);setCols(false);}};
+  if(!cols)return;
+  const key=(e:KeyboardEvent)=>{if(e.key==='Escape')setCols(false);};
+  const click=(e:MouseEvent)=>{if(!(e.target as HTMLElement).closest('.adm-popwrap'))setCols(false);};
   document.addEventListener('keydown',key);document.addEventListener('mousedown',click);
   return()=>{document.removeEventListener('keydown',key);document.removeEventListener('mousedown',click);};
- },[open,cols]);
+ },[cols]);
 
  const columns=useMemo(()=>{
   const L=(en:string,ar:string)=>ctx.lang?ar:en;
@@ -77,8 +122,8 @@ export default function LeadsTable({ctx,rows,ordering,activeRef}:{ctx:Ctx;rows:L
    default:return null;
   }
  }
- const openDetail=(r:Lead)=>{setOpen(null);ctx.setParams({ref:r.reference},false);};
- const copyRef=(r:Lead)=>{setOpen(null);try{void navigator.clipboard?.writeText(r.reference);}catch{/* clipboard not allowed: nothing to do */}};
+ const openDetail=(r:Lead)=>{ctx.setParams({ref:r.reference},false);};
+ const copyRef=(r:Lead)=>{try{void navigator.clipboard?.writeText(r.reference);}catch{/* clipboard not allowed: nothing to do */}};
 
  return <div>
   <div className="adm-toolbar">
@@ -101,8 +146,7 @@ export default function LeadsTable({ctx,rows,ordering,activeRef}:{ctx:Ctx;rows:L
      :table.getRowModel().rows.map(row=>{const r=row.original;return <tr key={r.reference} className={activeRef===r.reference?'active':''}>
       {row.getVisibleCells().map(c=>c.column.id==='actions'
        ?<td key={c.id} className="adm-actcell"><div className="adm-popwrap">
-         <button type="button" className="adm-icon" aria-haspopup="menu" aria-expanded={open===r.reference} aria-label={t('Actions for ','إجراءات ')+r.reference} onClick={()=>setOpen(open===r.reference?null:r.reference)}><MoreHorizontal size={16} aria-hidden="true"/></button>
-         {open===r.reference&&<div className="adm-pop" role="menu"><button type="button" role="menuitem" className="adm-btn" onClick={()=>openDetail(r)}>{t('Open detail','فتح التفاصيل')}</button><button type="button" role="menuitem" className="adm-btn" onClick={()=>copyRef(r)}>{t('Copy reference','نسخ الرقم المرجعي')}</button></div>}
+         <RowMenu label={t('Actions for ','إجراءات ')+r.reference} items={[{label:t('Open detail','فتح التفاصيل'),run:()=>openDetail(r)},{label:t('Copy reference','نسخ الرقم المرجعي'),run:()=>copyRef(r)}]}/>
         </div></td>
        :c.column.id==='organization'?<th key={c.id} scope="row">{cell(c.column.id,r)}</th>
        :<td key={c.id}>{cell(c.column.id,r)}</td>)}

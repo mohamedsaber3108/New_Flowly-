@@ -2,7 +2,6 @@
 // The sections of the web admin. Each one reads the staff API (/api/v1/admin/*, see .usam-ops/plan/ADMIN_API_MAP.md) and
 // shows real states only: no fake data. Filters live in the URL (a history entry each), so Back works.
 import React,{useState} from 'react';
-import {Download} from 'lucide-react';
 import {Boundary,Empty,Forbidden,Notice,PageFrame,Pager,Part,Query,Skeleton,go,useApi,when,type Ctx} from './frame';
 import {quoteAr,roleAr,statusAr,statuses} from './labels';
 import LeadsTable,{safeOrdering,type Lead} from './LeadsTable';
@@ -16,10 +15,12 @@ const qs=(o:Record<string,string|null|undefined>)=>{const p=new URLSearchParams(
 
 function Filters({ctx,children,onSubmit}:{ctx:Ctx;children:React.ReactNode;onSubmit?:()=>void}){return <form className="adm-filters" role="search" aria-label={ctx.t('Filters','عوامل التصفية')} onSubmit={e=>{e.preventDefault();onSubmit?.();}}>{children}</form>;}
 function Select({ctx,label,param,options}:{ctx:Ctx;label:string;param:string;options:[string,string][]}){return <label className="adm-field">{label}<select value={ctx.search.get(param)||''} onChange={e=>ctx.setParams({[param]:e.target.value||null})}><option value="">{ctx.t('All','الكل')}</option>{options.map(([v,l])=><option key={v} value={v}>{l}</option>)}</select></label>;}
-function SearchBox({ctx,param='q',label}:{ctx:Ctx;param?:string;label:string}){
- const [v,setV]=useState(ctx.search.get(param)||'');
+function SearchBox({ctx,param='q',label,initial,onSearch}:{ctx:Ctx;param?:string;label:string;initial?:string;onSearch?:(v:string)=>void}){
+ const [v,setV]=useState(onSearch?initial||'':ctx.search.get(param)||'');
  // Typing does not add history entries; pressing Enter does (one entry per search).
- return <label className="adm-field">{label}<input type="search" value={v} onChange={e=>setV(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();ctx.setParams({[param]:v.trim()||null});}}} onBlur={()=>{if((ctx.search.get(param)||'')!==v.trim())ctx.setParams({[param]:v.trim()||null});}}/></label>;
+ // With onSearch the text is kept in the page state and not in the URL (Leads: it can hold an email or phone).
+ const commit=()=>{const s=v.trim();if(onSearch){if(s!==(initial||''))onSearch(s);}else if((ctx.search.get(param)||'')!==s)ctx.setParams({[param]:s||null});};
+ return <label className="adm-field">{label}<input type="search" value={v} onChange={e=>setV(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();commit();}}} onBlur={commit}/></label>;
 }
 
 // --- Overview: KPI numbers (matrix ADM-02). Each shows its definition, period and time; a failed one shows no number. ---
@@ -38,17 +39,17 @@ const PAGE=20;
 export function Leads({ctx}:{ctx:Ctx}){
  const {t,search}=ctx;
  const page=Math.max(1,Number(search.get('page'))||1);
- const q=search.get('q')||'',status=search.get('status')||'',quote=search.get('quote_status')||'',ordering=safeOrdering(search.get('ordering')),ref=search.get('ref')||'';
+ // The free-text search can hold an email or a phone number, so it stays in state and never goes in the URL.
+ const [q,setQ]=useState('');
+ const status=search.get('status')||'',quote=search.get('quote_status')||'',ordering=safeOrdering(search.get('ordering')),ref=search.get('ref')||'';
  const url='/api/v1/admin/leads/?'+qs({search:q,status,quote_status:quote,ordering,page:String(page),page_size:String(PAGE)});
  // Until the new list route is deployed (404), fall back to the list the old console used, filtered here in the browser.
  const legacy=async():Promise<Page<Lead>|null>=>{const r=await ctx.authed('/api/admin/requests');if(!r.ok)return null;const d=await r.json() as {requests:LegacyRow[]};const all=d.requests.filter(x=>(!status||x.status===status)&&(!q||[x.reference,x.name,x.organization,x.email,x.kind].join(' ').toLowerCase().includes(q.toLowerCase())));return {count:all.length,page,total_pages:Math.max(1,Math.ceil(all.length/PAGE)),results:all.slice((page-1)*PAGE,page*PAGE)};};
  const [api,retry]=useApi<Page<Lead>>(ctx.authed,url,t,legacy);
  const readOnly=ctx.role==='viewer';
- async function exportCsv(){const r=await ctx.authed('/api/admin/requests');if(!r.ok)return;const rows=(await r.json() as {requests:LegacyRow[]}).requests;const columns=['reference','created_at','kind','audience','name','email','organization','status','date','time','details','internal_note'] as const;const safe=(x:unknown)=>{let s=String(x??'');if(/^[\s]*[=+@\-\t\r]/.test(s))s="'"+s;return '"'+s.replaceAll('"','""')+'"';};const csv='\uFEFF'+[columns.join(','),...rows.map(x=>columns.map(k=>safe(x[k])).join(','))].join('\r\n');const a=document.createElement('a'),u=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'}));a.href=u;a.download='Flowly-requests.csv';a.click();URL.revokeObjectURL(u);}
- const canExport=ctx.role==='owner';// the viewer and the staff role get no export (the server checks too)
- return <PageFrame ctx={ctx} title={t('Leads','الطلبات')} crumbs={[{label:'Flowly',href:'/admin'},{label:t('Leads','الطلبات')}]} actions={<><button className="adm-btn" onClick={retry}>{t('Refresh','تحديث')}</button>{canExport&&<button className="adm-btn" onClick={()=>void exportCsv()}><Download size={15} aria-hidden="true"/> {t('Export CSV','تصدير CSV')}</button>}</>}>
+ return <PageFrame ctx={ctx} title={t('Leads','الطلبات')} crumbs={[{label:'Flowly',href:'/admin'},{label:t('Leads','الطلبات')}]} actions={<button className="adm-btn" onClick={retry}>{t('Refresh','تحديث')}</button>}>
   <Filters ctx={ctx}>
-   <SearchBox ctx={ctx} label={t('Search requests','ابحث في الطلبات')}/>
+   <SearchBox ctx={ctx} label={t('Search requests','ابحث في الطلبات')} initial={q} onSearch={v=>{setQ(v);if(search.get('page'))ctx.setParams({page:null});}}/>
    <Select ctx={ctx} label={t('Status','الحالة')} param="status" options={statuses.map(([v,l])=>[v,ctx.lang?statusAr[v]:l])}/>
    <Select ctx={ctx} label={t('Quote','العرض')} param="quote_status" options={Object.keys(quoteAr).map(v=>[v,ctx.lang?quoteAr[v]:v])}/>
   </Filters>
@@ -111,11 +112,14 @@ export function Team({ctx}:{ctx:Ctx}){
 // The role matrix is read only and mirrors the server rules (FL-07, apps/core/permissions.py and the section list in AdminApp):
 // the server checks every call; this table only explains who can do what.
 const MATRIX:[string,string,boolean,boolean,boolean][]=[
- ['See overview, leads and settings','عرض النظرة العامة والطلبات والإعدادات',true,true,true],
+ ['Overview','النظرة العامة',true,true,true],
+ ['Leads (read)','الطلبات (قراءة)',true,true,true],
+ ['Settings (read)','الإعدادات (قراءة)',true,true,true],
  ['Change a request status or note','تغيير حالة الطلب أو ملاحظته',true,true,false],
  ['Engines and AI','المحرّكات والذكاء الاصطناعي',true,true,false],
- ['Export requests (CSV)','تصدير الطلبات (CSV)',true,false,false],
- ['Team and roles, audit, security','الفريق والأدوار والتدقيق والأمان',true,false,false],
+ ['Team and roles','الفريق والأدوار',true,false,false],
+ ['Audit','التدقيق',true,false,false],
+ ['Security','الأمان',true,false,false],
 ];
 function RoleMatrix({ctx}:{ctx:Ctx}){
  const {t}=ctx;

@@ -22,8 +22,10 @@ export function useTick(target:number|null|undefined):number|null{
   if(target===null||target===undefined){setShown(null);return;}
   const ms=reducedMotion()?0:tokenMs('--usam-motion-duration-chart-draw');
   if(ms<=1){setShown(target);return;}
+  // A whole number ticks in whole numbers; one decimal only when the API value has decimals.
+  const scale=Number.isInteger(target)?1:10;
   let frame=0;const from=0,start=performance.now();
-  const step=(now:number)=>{const k=Math.min(1,(now-start)/ms);setShown(k>=1?target:Math.round((from+(target-from)*(1-Math.pow(1-k,3)))*10)/10);if(k<1)frame=requestAnimationFrame(step);};
+  const step=(now:number)=>{const k=Math.min(1,(now-start)/ms);setShown(k>=1?target:Math.round((from+(target-from)*(1-Math.pow(1-k,3)))*scale)/scale);if(k<1)frame=requestAnimationFrame(step);};
   frame=requestAnimationFrame(step);
   return()=>cancelAnimationFrame(frame);
  },[target]);
