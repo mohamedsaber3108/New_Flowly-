@@ -8,15 +8,10 @@ from unfold.admin import TabularInline as UnfoldTabularInline
 from unfold.decorators import action
 
 from apps.audit import service as audit
+from apps.core.utils import csv_safe as _csv_safe
 
 from . import services
 from .models import Appointment, AssistantMessage, Request, RequestEvent
-
-
-def _csv_safe(value):
-    """Neutralise spreadsheet formula injection (=, +, -, @, tab, CR)."""
-    text = "" if value is None else str(value)
-    return "'" + text if text[:1] in ("=", "+", "-", "@", "\t", "\r") else text
 
 
 class AppointmentInline(UnfoldTabularInline):

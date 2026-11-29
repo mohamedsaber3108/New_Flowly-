@@ -57,6 +57,12 @@ def mail_mode():
     return "console" if any(word in backend for word in not_real) else "configured"
 
 
+def csv_safe(value):
+    """Neutralise spreadsheet formula injection (=, +, -, @, tab, CR) in one CSV cell."""
+    text = "" if value is None else str(value)
+    return "'" + text if text[:1] in ("=", "+", "-", "@", "\t", "\r") else text
+
+
 def send_template_email(subject, to, template, context=None):
     """Best-effort HTML email; failures are logged and never break the request.
 
