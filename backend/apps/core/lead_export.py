@@ -7,6 +7,8 @@ role, filters, row count, reason and request id, but no name, email or phone.
 """
 
 import csv
+import re
+from datetime import date
 
 from django.db.models import Q
 from django.http import HttpResponse
@@ -60,7 +62,9 @@ def _filtered_queryset(filters_in):
     if unknown:
         raise serializers.ValidationError({"filters": f"Unknown filter: {', '.join(unknown)[:100]}."})
     data = {k: str(v) for k, v in filters_in.items() if k != "search" and v is not None}
-    queryset = Request.objects.select_related("assigned_to").prefetch_related("appointments")
+    if "language" in data and not re.fullmatch(r"[a-z]{2}", data["language"]):
+        raise serializers.ValidationError({"filters": "language must be two lower-case letters, for example en."})
+    queryset = Request.objects.select_related("assigned_to")  # the CSV has no appointment column: no prefetch
     filterset = LeadFilter(data=data, queryset=queryset)
     if not filterset.is_valid():
         raise serializers.ValidationError({"filters": filterset.form.errors})
@@ -74,9 +78,56 @@ def _filtered_queryset(filters_in):
     return result.order_by("-created_at")
 
 
+def _enum(values):
+    return lambda v: str(v) if str(v) in values else None
+
+
+def _date(v):
+    try:
+        return date.fromisoformat(str(v)).isoformat()
+    except ValueError:
+        return None
+
+
+def _flag(v):
+    return {"true": "true", "false": "false"}.get(str(v).lower())
+
+
+def _token(pattern):
+    return lambda v: str(v) if re.fullmatch(pattern, str(v)) else None
+
+
+# The audit entry stores a filter only if its name is listed here AND its value passes this check (an enum value, a
+# date, a yes/no flag, a two-letter language or a short source token). Anything else is dropped. search and
+# assigned_to can hold a person's name or email, so only "[set]" is stored for them.
+AUDIT_FILTER_CHECKS = {
+    "status": _enum(Request.Status.values),
+    "kind": _enum(Request.Kind.values),
+    "audience": _enum(Request.Audience.values),
+    "quote_status": _enum(Request.QuoteStatus.values),
+    "value_range": _enum(Request.ValueRange.values),
+    "language": _token(r"[a-z]{2}"),
+    "source": _token(r"[a-z0-9_.-]{1,40}"),
+    "created_from": _date,
+    "created_to": _date,
+    "follow_up_due": _flag,
+    "stale": _flag,
+    "replied": _flag,
+}
+
+
 def _audit_filters(filters_in):
-    used = {k: v for k, v in filters_in.items() if v not in (None, "")}
-    return {k: ("[set]" if k in PERSONAL_FILTERS else str(v)[:60]) for k, v in used.items()}
+    result = {}
+    for name, value in filters_in.items():
+        if value in (None, ""):
+            continue
+        if name in PERSONAL_FILTERS:
+            result[name] = "[set]"
+        elif name in AUDIT_FILTER_CHECKS:
+            checked = AUDIT_FILTER_CHECKS[name](value)
+            if checked is not None:
+                result[name] = checked
+    return result
 
 
 def _row(lead):
@@ -118,12 +169,15 @@ class LeadExportView(StaffReadView, APIView):
         body = ExportBodySerializer(data=request.data)
         body.is_valid(raise_exception=True)
         filters_in = body.validated_data["filters"]
-        queryset = _filtered_queryset(filters_in)
-        count = queryset.count()
-        if count > EXPORT_MAX_ROWS:
+        # Load the rows once (one more than the cap, to detect "too many"). The audit row count is len(leads) and
+        # the CSV is written from the same list, so the two can never differ, even if leads change meanwhile.
+        leads = list(_filtered_queryset(filters_in)[: EXPORT_MAX_ROWS + 1])
+        if len(leads) > EXPORT_MAX_ROWS:
             raise serializers.ValidationError(
-                {"filters": f"{count} leads match; the limit is {EXPORT_MAX_ROWS}. Narrow the filters and try again."}
+                {"filters": f"More than {EXPORT_MAX_ROWS} leads match; the limit is {EXPORT_MAX_ROWS}. "
+                 "Narrow the filters and try again."}
             )
+        count = len(leads)
         filename = f"Flowly-leads-{timezone.localdate().isoformat()}.csv"
         # Fail closed: the audit entry is written first. If it cannot be written, no data leaves.
         audit.record(
@@ -146,6 +200,6 @@ class LeadExportView(StaffReadView, APIView):
         response.write("\ufeff")  # byte order mark: Excel opens Arabic text correctly
         writer = csv.writer(response)
         writer.writerow(COLUMNS)
-        for lead in queryset:  # at most EXPORT_MAX_ROWS rows, so no streaming
+        for lead in leads:  # the same list that was counted above
             writer.writerow(_row(lead))
         return response

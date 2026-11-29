@@ -159,3 +159,122 @@ def test_arabic_text_survives():
 
 def test_a_get_is_not_allowed():
     assert owner_client().get(URL).status_code == 405
+
+
+# --- review round 1 (PR #33) ----------------------------------------------------------------------------------
+
+
+def old_csv_safe(value):
+    """The guard exactly as it was in apps/leads/admin.py before FLW-ADM-09."""
+    text = "" if value is None else str(value)
+    return "'" + text if text[:1] in ("=", "+", "-", "@", "\t", "\r") else text
+
+
+HOSTILE = ["=1+1", "+SUM(A1)", "-2+3", "@cmd", "\tTab", "\rCR", '=HYPERLINK("http://x","y")', "=cmd|' /C calc'!A0"]
+HARMLESS = ["", None, "plain", "a=b", "x+y", "user@example.test", "\u0633\u0627\u0631\u0629", 12, "1-2"]
+
+
+@pytest.mark.parametrize("cell", HOSTILE + HARMLESS)
+def test_csv_safe_gives_the_old_answer_for_everything_the_old_guard_handled(cell):
+    from apps.core.utils import csv_safe
+
+    assert csv_safe(cell) == old_csv_safe(cell)
+
+
+@pytest.mark.parametrize("cell", [" =1+1", "  +SUM(A1)", "\u00a0@cmd", "\n=1+1", " \u00a0-2"])
+def test_csv_safe_is_stronger_than_the_old_guard(cell):
+    from apps.core.utils import csv_safe
+
+    assert old_csv_safe(cell) == cell  # the old guard let these through
+    assert csv_safe(cell) == "'" + cell
+
+
+def test_the_django_admin_export_still_uses_the_same_guard():
+    from apps.core.utils import csv_safe
+    from apps.leads import admin as leads_admin
+
+    assert leads_admin._csv_safe is csv_safe
+
+
+def test_the_audit_entry_keeps_only_validated_filter_values():
+    from apps.core.lead_export import _audit_filters
+
+    kept = _audit_filters(
+        {
+            "status": "confirmed",
+            "kind": "contact",
+            "language": "ar",
+            "source": "google",
+            "created_from": "2026-01-31",
+            "stale": True,
+            "search": "sara@example.test",
+            "assigned_to": "owner@example.test",
+        }
+    )
+    assert kept == {
+        "status": "confirmed",
+        "kind": "contact",
+        "language": "ar",
+        "source": "google",
+        "created_from": "2026-01-31",
+        "stale": "true",
+        "search": "[set]",
+        "assigned_to": "[set]",
+    }
+    dropped = _audit_filters(
+        {
+            "status": "Sara Ali",
+            "language": "sara@example.test",
+            "source": "+201001234567",
+            "created_to": "call Sara",
+            "stale": "maybe",
+            "name": "Sara",
+            "email": "sara@example.test",
+        }
+    )
+    assert dropped == {}
+
+
+def test_a_language_filter_that_is_free_text_is_refused():
+    RequestFactory()
+    assert post(filters={"language": "sara@example.test"}).status_code == 400
+    assert not AuditEntry.objects.filter(action="export.requests_csv").exists()
+
+
+def test_the_audit_row_count_is_the_number_of_rows_in_the_file():
+    for _ in range(4):
+        RequestFactory()
+    response = post()
+    assert len(rows(response)) == 4
+    assert AuditEntry.objects.get(action="export.requests_csv").after["row_count"] == 4
+
+
+def _bulk_leads(count):
+    from apps.leads.models import Request
+
+    Request.objects.bulk_create(
+        Request(reference=f"FLW-CAP-{n:05d}", kind="contact", audience="business", name="n", email="n@example.test",
+                organization="o")
+        for n in range(count)
+    )
+
+
+def test_the_real_cap_5000_is_allowed_and_5001_is_refused():
+    assert lead_export.EXPORT_MAX_ROWS == 5000
+    _bulk_leads(5000)
+    response = post()
+    assert response.status_code == 200
+    assert len(rows(response)) == 5000
+    assert AuditEntry.objects.get(action="export.requests_csv").after["row_count"] == 5000
+    _bulk_leads_extra()
+    refused = post()
+    assert refused.status_code == 400
+    assert "limit is 5000" in str(refused.json())
+    assert AuditEntry.objects.filter(action="export.requests_csv").count() == 1
+
+
+def _bulk_leads_extra():
+    from apps.leads.models import Request
+
+    Request.objects.create(reference="FLW-CAP-EXTRA", kind="contact", audience="business", name="n",
+                           email="n@example.test", organization="o")

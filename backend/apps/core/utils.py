@@ -57,10 +57,17 @@ def mail_mode():
     return "console" if any(word in backend for word in not_real) else "configured"
 
 
+_CSV_TRIGGERS = ("=", "+", "-", "@", "\t", "\r", "\n")
+
+
 def csv_safe(value):
-    """Neutralise spreadsheet formula injection (=, +, -, @, tab, CR) in one CSV cell."""
+    """Neutralise spreadsheet formula injection in one CSV cell.
+
+    Same rule as the original guard (a leading =, +, -, @, tab or CR gets a leading apostrophe), and stronger: a
+    leading line feed counts too, and so do trigger characters after leading spaces or non-breaking spaces."""
     text = "" if value is None else str(value)
-    return "'" + text if text[:1] in ("=", "+", "-", "@", "\t", "\r") else text
+    first = text.lstrip(" \u00a0")[:1]
+    return "'" + text if first in _CSV_TRIGGERS or text[:1] in _CSV_TRIGGERS else text
 
 
 def send_template_email(subject, to, template, context=None):
