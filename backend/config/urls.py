@@ -8,6 +8,7 @@ from drf_spectacular.views import SpectacularAPIView, SpectacularRedocView, Spec
 
 from apps.accounts.urls import auth_patterns, user_patterns
 from apps.accounts.views import PortalView
+from apps.core.health_api import StaffHealthView
 from apps.core.views import HealthView
 from apps.leads import legacy_views
 from apps.leads.urls import legacy_patterns, v1_patterns
@@ -15,6 +16,7 @@ from apps.security.urls import api_patterns as security_api_patterns
 from apps.security.views import EnrollPageView
 
 api_v1 = [
+    path("admin/health/", StaffHealthView.as_view(), name="staff-health"),  # FLW-ADM-11
     path("auth/mfa/", include(security_api_patterns)),
     path("auth/", include(auth_patterns)),
     path("users/", include(user_patterns)),
