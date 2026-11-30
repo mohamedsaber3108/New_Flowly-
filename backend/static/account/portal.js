@@ -111,6 +111,19 @@
     return m ? decodeURIComponent(m[1]) : '';
   }
 
+  // One refresh at a time: when several calls get a 401 together, they all wait for the same refresh instead of each
+  // rotating the token (the second rotation would use a refresh token the first one already blacklisted).
+  var refreshing = null;
+  function refreshSession() {
+    if (!refreshing) {
+      refreshing = fetch(API + '/auth/token/refresh/', { method: 'POST', credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json', 'X-CSRFToken': csrfToken() }, body: '{}' })
+        .then(function (r) { return r.ok; }, function () { return false; })
+        .then(function (ok) { refreshing = null; return ok; });
+    }
+    return refreshing;
+  }
+
   function api(path, opts, retry) {
     opts = opts || {};
     var headers = opts.headers || {};
@@ -123,12 +136,10 @@
       body: opts.body instanceof FormData ? opts.body : (opts.body ? JSON.stringify(opts.body) : undefined) })
       .then(function (res) {
         if (res.status === 401 && viaCookie && retry !== false) { // the 15-minute access cookie ran out: rotate once
-          return fetch(API + '/auth/token/refresh/', { method: 'POST', credentials: 'same-origin',
-            headers: { 'Content-Type': 'application/json', 'X-CSRFToken': csrfToken() }, body: '{}' })
-            .then(function (r) {
-              if (!r.ok) { me = null; throw { status: 401, message: t('Session expired. Please sign in again.') }; }
-              return api(path, opts, false);
-            });
+          return refreshSession().then(function (ok) {
+            if (!ok) { me = null; throw { status: 401, message: t('Session expired. Please sign in again.') }; }
+            return api(path, opts, false);
+          });
         }
         return res.json().catch(function () { return {}; }).then(function (j) {
           if (!res.ok) throw { status: res.status, message: t(j.message || 'Request failed.'), errors: j.errors };

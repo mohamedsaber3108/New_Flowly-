@@ -159,8 +159,12 @@ for (const lang of ['en', 'ar']) {
   });
 
   await journey('full journey keeps no token in browser storage and sends no Authorization header', lang, async (page, ctx) => {
+    // the browser of a customer who used the old portal before the deploy: tokens are still in localStorage
+    await page.evaluate(o => { localStorage.setItem('flowly-access', o.access); localStorage.setItem('flowly-refresh', o.refresh); }, OLD);
     await page.goto(BASE + '/account/', {waitUntil: 'networkidle'});
     await page.waitForSelector('#email');
+    await noStoredToken(page, 'after the first load, before sign-in');
+    noAuthHeader();
     await signIn(page);
     await noStoredToken(page, 'after sign-in');
     const jar = await ctx.cookies(); // all paths (the session cookie lives on /api/v1/, not on /)
@@ -181,6 +185,15 @@ for (const lang of ['en', 'ar']) {
     await page.goto(BASE + '/account/#requests'); await page.waitForSelector('#app table');
     assert(seen.some(s => s.url.endsWith('/auth/token/refresh/') && s.method === 'POST'), 'the session was refreshed');
     await noStoredToken(page, 'after a refresh');
+    // two calls that get a 401 at the same time share ONE refresh (a second rotation would use a blacklisted token)
+    await page.request.get(BASE + '/__expire');
+    const before = seen.filter(s => s.url.endsWith('/auth/token/refresh/')).length;
+    await page.evaluate(() => { location.hash = '#dashboard'; setTimeout(() => { location.hash = '#request/FLW-1'; }, 0); });
+    await page.waitForSelector('.timeline li');
+    await until(async () => seen.filter(s => s.url.startsWith('/api/v1/') && !s.url.includes('/auth/')).length > 0, 'calls done');
+    assert.equal(seen.filter(s => s.url.endsWith('/auth/token/refresh/')).length - before, 1, 'one refresh for two 401s');
+    assert.equal(await page.locator('#email').count(), 0, 'still signed in after the parallel refresh');
+    assert.deepEqual(oldTokenSent(), [], 'the old token went nowhere');
     await page.locator('#nav button').click();
     await page.waitForSelector('#email');
     assert(seen.some(s => s.url.endsWith('/auth/logout/')), 'sign-out called the server');

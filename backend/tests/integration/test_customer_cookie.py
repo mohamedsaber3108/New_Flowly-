@@ -130,6 +130,73 @@ def test_a_team_token_in_the_customer_cookie_is_refused():
     RefreshToken(tokens["refresh"]).check_blacklist()  # raises TokenError if it had been blacklisted
 
 
+@pytest.mark.parametrize("fmt", ["multipart", None])  # None: application/x-www-form-urlencoded, like an HTML form
+def test_login_by_form_post_is_refused_and_sets_no_cookie(fmt):
+    """Login CSRF: a cross-site HTML form must not sign the visitor into another account."""
+    customer = UserFactory()
+    data = {"email": customer.email, "password": PASSWORD}
+    client = browser()
+    if fmt:
+        response = client.post(f"{V1}/auth/login/", data, format=fmt)
+    else:
+        from urllib.parse import urlencode
+
+        response = client.post(f"{V1}/auth/login/", urlencode(data), content_type="application/x-www-form-urlencoded")
+    assert response.status_code == 415
+    assert CUSTOMER_ACCESS_COOKIE not in response.cookies and ACCESS_COOKIE not in response.cookies
+    plain = client.post(f"{V1}/auth/login/", "email=x", content_type="text/plain")  # the third form encoding
+    assert plain.status_code == 415
+    assert sign_in(browser(), customer).status_code == 200  # JSON still works
+
+
+def test_the_google_post_sign_in_takes_json_only():
+    response = browser().post(f"{V1}/auth/social/google/callback/", {"id_token": "x"}, format="multipart")
+    assert response.status_code == 415 and CUSTOMER_ACCESS_COOKIE not in response.cookies
+
+
+def test_sign_out_without_the_refresh_cookie_still_clears_the_cookies_and_answers_200():
+    client = browser()
+    sign_in(client, UserFactory())
+    del client.cookies[CUSTOMER_REFRESH_COOKIE]  # the browser dropped it
+    assert client.post(f"{V1}/auth/logout/", {}, format="json").status_code == 403  # still needs the CSRF header
+    response = client.post(f"{V1}/auth/logout/", {}, format="json", **csrf_header(client))
+    assert response.status_code == 200
+    assert (
+        response.cookies[CUSTOMER_ACCESS_COOKIE].value == ""
+        and int(response.cookies[CUSTOMER_ACCESS_COOKIE]["max-age"]) == 0
+    )
+
+
+def run_revoke(*args):
+    from io import StringIO
+
+    from django.core.management import call_command
+
+    out = StringIO()
+    call_command("revoke_customer_tokens", *args, stdout=out)
+    return out.getvalue()
+
+
+def test_revoke_customer_tokens_blacklists_old_customer_tokens_only_and_can_run_again():
+    customer, other, staff = UserFactory(), UserFactory(), StaffFactory()
+    old = [str(RefreshToken.for_user(customer)), str(RefreshToken.for_user(other))]
+    team = str(RefreshToken.for_user(staff))
+    first = run_revoke()
+    assert "customer accounts 2" in first and "refresh tokens revoked 2" in first
+    for token in old:
+        assert APIClient().post(f"{V1}/auth/token/refresh/", {"refresh": token}, format="json").status_code == 401
+    RefreshToken(team).check_blacklist()  # team tokens are revoke_staff_tokens' job, untouched here
+    assert "refresh tokens revoked 0" in run_revoke()  # safe to run again
+    assert not any(token in first for token in old)  # counts only
+
+
+def test_revoke_customer_tokens_before_leaves_new_cookie_sessions_alone():
+    client = browser()
+    sign_in(client, UserFactory())  # a cookie session started after the deploy
+    assert "refresh tokens revoked 0" in run_revoke("--before", "2020-01-01T00:00:00+00:00")
+    assert client.post(f"{V1}/auth/token/refresh/", {}, format="json", **csrf_header(client)).status_code == 200
+
+
 def test_a_bad_customer_cookie_is_a_401_not_a_pass():
     client = browser()
     client.cookies[CUSTOMER_ACCESS_COOKIE] = "garbage"

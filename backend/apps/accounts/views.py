@@ -75,6 +75,10 @@ class RegisterView(_Public):
 class LoginView(_Public):
     serializer_class = LoginSerializer
     throttle_scope = "auth_login"
+    # Login CSRF (FLW-SEC-01 review): a sign-in now sets cookies, so a cross-site HTML form must not be able to sign
+    # the visitor into another account. A form can only send urlencoded, multipart or text/plain bodies; a cross-site
+    # script sending JSON needs a CORS preflight, which is not allowed. JSON only, so any form post is a 415.
+    parser_classes = [JSONParser]
 
     @extend_schema(
         tags=AUTH,
@@ -153,6 +157,12 @@ class LogoutView(GenericAPIView):
             return session_cookie.clear_staff_session(Response({"message": "Signed out.", "data": None}))
         if session_cookie.CookieJWTAuthentication().authenticate(request) is None:
             raise NotAuthenticated()
+        body_refresh = request.data.get("refresh") if isinstance(request.data, dict) else None
+        if not body_refresh:
+            # Signed in (by cookie, which already passed the CSRF check, or by token) but no refresh token anywhere,
+            # for example the browser dropped the refresh cookie: there is nothing to blacklist, so the cookies are
+            # cleared and the sign-out succeeds instead of a 400 that would leave the access cookie in place.
+            return session_cookie.clear_staff_session(Response({"message": "Signed out.", "data": None}))
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         try:
@@ -340,6 +350,7 @@ class GoogleCallbackView(_Public):
     content_negotiation_class = IgnoreClientContentNegotiation
     throttle_scope = "auth_login"
     serializer_class = GoogleCallbackSerializer
+    parser_classes = [JSONParser]  # the POST (SPA flow) sets cookies too: no form posts (login CSRF, see LoginView)
 
     def _complete(self, request, code=None, id_token=None, state=None, redirect_uri=None, browser=False):
         try:
