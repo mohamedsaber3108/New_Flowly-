@@ -47,12 +47,13 @@ and writes down what they did and when.
 
 ## 4. Stop the bleeding: existing switches only
 
-### 4.1 In the Django admin (owner or staff; takes effect at once)
+### 4.1 In the Django admin (owner or staff; wait 60 seconds, then check)
 
-Checked in the code: saving the settings clears the cached copy (`apps/leads/site_settings.py`, `clear_cache()`), and
-the cache is the shared database cache (`django.core.cache.backends.db.DatabaseCache` in `config/settings/base.py`), so
-every gunicorn worker reads the new value on its next request. The cache timeout (`CACHE_SECONDS = 60`) only matters if
-that clear fails.
+Checked in the code: saving the settings clears the cached copy (`apps/leads/site_settings.py`, `clear_cache()`, run by
+`post_save`) in the shared database cache (`django.core.cache.backends.db.DatabaseCache` in `config/settings/base.py`).
+That clear runs before the save is committed, so a request that reads the settings in between can put the old value
+back in the cache for up to `CACHE_SECONDS` (60). So after switching: wait 60 seconds, then check the public page (the
+form shows its "switched off" message, or the assistant does).
 
 Admin > Settings (`SiteSettings`, `apps/leads/models.py`):
 
@@ -148,16 +149,25 @@ the one taken by hand before each deploy (see the deploy batch notes). Both are 
 there: copy the dump aside first.
 
 1. Turn intake off (section 4.1) so nothing new is written.
-2. Copy the dump you will restore out of the pruned folder:
-   `sudo mkdir -p /root/flowly-restore && sudo cp /var/backups/flowly/db-<stamp>.dump /root/flowly-restore/`.
-3. Stop the app: `sudo systemctl stop gunicorn` (so nothing writes while you dump and restore).
+2. Copy the dump you will restore out of the pruned folder into a folder only root can open (dumps hold all customer
+   data, so the folder is mode 700):
+   `sudo install -d -m 700 /root/flowly-restore`, then
+   `sudo cp -p /var/backups/flowly/db-<stamp>.dump /root/flowly-restore/`.
+3. Stop the app: `sudo systemctl stop gunicorn` (so nothing writes while you dump and restore). **From now until
+   step 8 visitors get a 502 error page** from nginx: do this at a quiet time and keep the gap short.
 4. Safety dump of the current state, then copy it aside too:
-   `sudo bash /var/www/flowly/deploy/backup.sh`, then `sudo cp /var/backups/flowly/db-<new stamp>.dump /root/flowly-restore/`.
-5. Restore in one transaction (all or nothing), dropping only objects that exist:
-   `sudo -u postgres pg_restore --clean --if-exists --single-transaction -d flowly /root/flowly-restore/db-<stamp>.dump`
-   (the database name is `DB_NAME`, default `flowly`). If it fails, nothing was changed; the database is as before.
+   `sudo bash /var/www/flowly/deploy/backup.sh`, then
+   `sudo cp -p /var/backups/flowly/db-<new stamp>.dump /root/flowly-restore/`.
+5. Restore in one transaction (all or nothing), dropping only objects that exist. The dump stays root-only
+   (`/root` is mode 700 and `deploy/backup.sh` writes its files with `umask 077`), so the postgres user cannot open the
+   file itself; root reads it and pipes it in, and `pg_restore` reads a `pg_dump -Fc` archive from standard input:
+   `sudo cat /root/flowly-restore/db-<stamp>.dump | sudo -u postgres pg_restore --clean --if-exists --single-transaction -d flowly`
+   (the database name is `DB_NAME`, default `flowly`). Chosen over copying the file into a postgres-owned folder
+   because no second copy of the customer data is left outside root's private folder. If it fails, nothing was
+   changed; the database is as before.
 6. Uploaded files (avatars) are not in the database dump. `deploy/backup.sh` also writes `media-<stamp>.tgz`. To
-   restore them as well: copy that file aside, keep the current folder
+   restore them as well: copy that file aside
+   (`sudo cp -p /var/backups/flowly/media-<stamp>.tgz /root/flowly-restore/`), keep the current folder
    (`sudo mv /var/www/flowly-media /var/www/flowly-media.before-restore`), then
    `sudo tar xzf /root/flowly-restore/media-<stamp>.tgz -C /var/www` (media folder `MEDIA_DIR`, default
    `/var/www/flowly-media`).
