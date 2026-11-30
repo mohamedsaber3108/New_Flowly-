@@ -16,6 +16,10 @@
 .adm-side nav a{display:flex;align-items:center;gap:12px;padding:10px 12px;border-radius:8px;text-decoration:none;font-weight:600;font-size:13px;white-space:nowrap;overflow:hidden;transition:background var(--usam-motion-duration-hover)}
 .adm-side nav a:hover{background:var(--soft)}
 .adm-side nav a.current{background:var(--peach);color:var(--accent-deep)}
+/* FLW-TST-01: --accent-deep on peach is 4.44:1 (needs 4.5); a shade darker for the light theme only (4.8:1) */
+:root:not([data-theme=dark]) .adm-side nav a.current{color:#b5380d}
+/* small orange notes (period of a KPI) use the readable orange, not the brand orange (3.5:1) */
+.adm-def em{color:var(--accent-deep)}
 .adm-side nav svg{flex:none}
 .adm.is-collapsed .adm-label{display:none}
 .adm-only-narrow{display:none}
@@ -113,7 +117,9 @@
  .adm.is-collapsed .adm-label{display:inline}
  .adm-split.has-detail{grid-template-columns:1fr}
  .adm-top{padding:8px 12px}#adm-main{padding:16px 14px 40px}
- .adm-label-wide,.adm-palette-btn kbd{display:none}
+ .adm-palette-btn kbd{display:none}
+ /* the label stays for screen readers (the button would have no name), only out of sight */
+ .adm-label-wide{position:absolute;inline-size:1px;block-size:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 }
 /* reduced motion: the skeleton shimmer and the entrance animations stop (kept last so it wins) */
 @media(prefers-reduced-motion:reduce){.adm-skel i{animation:none;background:var(--soft)}#adm-main,.adm-menu,.adm-palette{animation:none}}

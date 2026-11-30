@@ -94,7 +94,7 @@ export default function AdminApp({path}:{path:string}){
     <span className="adm-grow"/>
     <button className="adm-btn adm-palette-btn" onClick={()=>setPalette(true)} aria-keyshortcuts="Control+K Meta+K"><Search size={15} aria-hidden="true"/> <span className="adm-label-wide">{t('Search or jump','ابحث أو انتقل')}</span> <kbd>Ctrl K</kbd></button>
     <button className="adm-icon" onClick={toggleTheme} aria-label={theme==='dark'?t('Switch to light mode','الوضع الفاتح'):t('Switch to dark mode','الوضع الداكن')}>{theme==='dark'?<Sun size={18}/>:<Moon size={18}/>}</button>
-    <button className="adm-btn" onClick={toggleLang} aria-label={lang?'Switch to English':'التبديل للعربية'}>{lang?'EN':'عربي'}</button>
+    <button className="adm-btn" onClick={toggleLang} aria-label={lang?'EN, Switch to English':'عربي، التبديل للعربية'} lang={lang?'en':'ar'}>{lang?'EN':'عربي'}</button>
     <div className="adm-user">
      <button className="adm-btn" aria-haspopup="menu" aria-expanded={menu} onClick={()=>setMenu(!menu)}><bdi dir="ltr">{session.me?.email}</bdi></button>
      {menu&&<div className="adm-menu" role="menu"><p><bdi dir="ltr">{session.me?.email}</bdi><small>{session.me?.role}</small></p><button role="menuitem" className="adm-btn" onClick={()=>void session.signOut()}><LogOut size={15} aria-hidden="true"/> {t('End session','إنهاء الجلسة')}</button></div>}
