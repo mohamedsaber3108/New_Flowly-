@@ -64,7 +64,7 @@ function api(req, url, role) {
   if (p === '/api/v1/admin/settings/' && fail.has('settings-error')) return ok({error: true, settings: {error: true, message: 'x'}});
   if (p === '/api/v1/admin/settings/' && fail.has('settings-partial')) return ok({error: false, settings: section({assistant_enabled: true})});
   if (p === '/api/v1/admin/settings/' && fail.has('settings-missing')) return ok({error: false});
-  if (p === '/api/v1/admin/settings/') return guard('settings') || ok({error: false, settings: section({assistant_enabled: true, intake_enabled: true, booking_weekdays: [0, 1, 2, 3, 6], slot_times: ['10:00', '11:00'], booking_horizon_days: 90, blocked_days: [], mail: 'console', updated_at: null, updated_by: null})});
+  if (p === '/api/v1/admin/settings/') return guard('settings') || ok({error: false, settings: section({assistant_enabled: true, intake_enabled: true, booking_weekdays: [0, 1, 2, 3, 6], slot_times: ['10:00', '11:00'], booking_horizon_days: 90, blocked_days: [], mail: 'console', updated_at: null, updated_by: null, admin_link: role === 'owner' ? '/secret-adm-7f3/leads/sitesettings/' : null})});
   if (p === '/api/v1/admin/engines/' && fail.has('engines-error')) return ok({error: true, engines: null, message: 'Engine registry failed.'});
   if (p === '/api/v1/admin/engines/') return guard('engines') || ok({error: false, generated_at: new Date().toISOString(), engines: ['intake', 'booking', 'assistant', 'mail', 'pipeline'].map((name, i) => ({name, description: 'Engine ' + name, version: '1.' + i, enabled: i !== 2, health: fail.has('engine-down') && name === 'mail' ? {last_ok_at: null, last_error: 'SMTP timeout'} : {last_ok_at: new Date().toISOString(), last_error: null}, subscribed_events: []}))});
   if (p === '/api/v1/admin/stats/') return ok({total: 25});
@@ -761,8 +761,15 @@ for (const lang of ['en', 'ar']) {
       await page.goto(BASE + '/admin/settings', {waitUntil: 'networkidle'});
       await page.waitForSelector('.adm-card .adm-dl');
       assert.equal(await page.locator('main input, main select, main textarea, main button[type="submit"]').count(), 0, who + ': nothing to edit');
-      const note = await page.locator('.adm-notice.info').innerText();
-      if (who.startsWith('owner')) assert.match(note, /Django/); else assert.doesNotMatch(note, /Django/);
+      const note = page.locator('.adm-notice.info');
+      if (who.startsWith('owner')) {
+        // the link path comes from the server (ADMIN_URL), never a hard-coded admin/
+        assert.equal(await note.locator('a').getAttribute('href'), '/secret-adm-7f3/leads/sitesettings/');
+      } else {
+        assert.equal(await note.locator('a').count(), 0, who + ': no Django admin link');
+        assert.doesNotMatch(await note.innerText(), /Django/);
+      }
+      assert.equal(await page.locator('main a[href^="/admin/"][href*="sitesettings"]').count(), 0, 'no hard-coded admin/ path');
       await page.locator('.adm-user > button').click();
       await page.locator('[role="menuitem"]').click();
     }

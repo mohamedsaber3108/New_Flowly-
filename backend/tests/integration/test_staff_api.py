@@ -391,6 +391,15 @@ def test_settings_show_stored_values_and_upcoming_blocked_days():
     assert [d["reason"] for d in body["blocked_days"]] == ["Holiday"]
 
 
+def test_settings_admin_link_is_for_the_owner_only_and_follows_admin_url():
+    from django.conf import settings as dj
+
+    link = data(owner_client().get(f"{BASE}settings/"))["settings"]["admin_link"]
+    assert link == f"/{dj.ADMIN_URL}leads/sitesettings/"
+    for user in (UserFactory(role="viewer"), StaffFactory()):
+        assert data(as_user(user).get(f"{BASE}settings/"))["settings"]["admin_link"] is None, user.role
+
+
 def test_engines_follow_the_contract_shape():
     body = data(viewer_client().get(f"{BASE}engines/"))
     assert body["error"] is False and body["generated_at"]
