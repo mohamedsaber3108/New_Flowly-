@@ -30,14 +30,18 @@ const make = n => Array.from({length: n}, (_, i) => ({reference: `FLW-20261104-$
   created_at: new Date(Date.UTC(2026, 10, 1 + (i % 20), 9, 0)).toISOString(), quote_status: i % 5 === 0 ? 'sent' : 'none', source: 'direct',
   next_follow_up: null, first_reply_at: null}));
 const SMALL = make(25), BIG = make(130);
-let big = false, lastLeads = '';
+let big = false, unknown = false, lastLeads = '';
 const ok = data => ({status: 200, body: {success: true, data, message: '', errors: null}});
 function api(url) {
   const p = url.pathname, q = url.searchParams, all = big ? BIG : SMALL;
   if (p === '/api/v1/admin/leads/') {
     lastLeads = url.search;
     const size = Math.min(100, Number(q.get('page_size') || 20)), page = Number(q.get('page') || 1);
-    const rows = [...all].sort((a, b) => b.created_at.localeCompare(a.created_at) || a.reference.localeCompare(b.reference));
+    // Newest first unless another key is asked for (like the real API). With "unknown" on, the first row carries a status
+    // the page has never heard of (a newer server): e2e only, the app itself shows whatever the API sends.
+    const ord = q.get('ordering') || '-created_at', key = ord.replace(/^-/, ''), sign = ord.startsWith('-') ? -1 : 1;
+    const rows = all.map(r => unknown && r.reference.endsWith('01') ? {...r, status: 'on_hold'} : r)
+      .sort((a, b) => String(a[key]).localeCompare(String(b[key])) * sign || a.reference.localeCompare(b.reference));
     return ok({count: rows.length, page, total_pages: Math.max(1, Math.ceil(rows.length / size)), results: rows.slice((page - 1) * size, page * size)});
   }
   const m = p.match(/^\/api\/v1\/admin\/requests\/(FLW-[A-Z0-9-]+)\/$/);
@@ -54,6 +58,7 @@ const server = http.createServer(async (req, res) => {
   const cookie = /sid=(\w+)/.exec(req.headers.cookie || '')?.[1] || '';
   const send = (status, body, headers = {}) => { res.writeHead(status, {'Content-Type': 'application/json', 'X-Request-ID': 'req-lanes', ...headers}); res.end(JSON.stringify(body)); };
   if (url.pathname === '/__big') { big = url.searchParams.get('on') === '1'; return send(200, {big}); }
+  if (url.pathname === '/__unknown') { unknown = url.searchParams.get('on') === '1'; return send(200, {unknown}); }
   if (url.pathname === '/__last') return send(200, {leads: lastLeads});
   if (url.pathname === '/api/health') return send(200, {sharedAdminToken: false});
   if (url.pathname === '/api/v1/auth/login/') {
@@ -79,11 +84,12 @@ const browser = await chromium.launch({executablePath, headless: true, args: ['-
 
 // ---- journeys ---------------------------------------------------------------------------------------------------------
 const results = [];
-async function journey(name, lang, fn, {dark = false, reduced = false, bigList = false} = {}) {
+async function journey(name, lang, fn, {dark = false, reduced = false, bigList = false, unknownStatus = false} = {}) {
   const ctx = await browser.newContext({viewport: {width: 1366, height: 900}, reducedMotion: reduced ? 'reduce' : 'no-preference'});
   await ctx.addInitScript(([l, d]) => { try { localStorage.setItem('flowly-language', l); if (d) localStorage.setItem('flowly-theme', 'dark'); } catch {} }, [lang, dark]);
   const page = await ctx.newPage();
   await page.request.get(BASE + '/__big?on=' + (bigList ? 1 : 0));
+  await page.request.get(BASE + '/__unknown?on=' + (unknownStatus ? 1 : 0));
   const label = `${name} [${lang === 'ar' ? 'Arabic' : 'English'}]`;
   const problems = [];
   page.on('pageerror', e => problems.push(e.message));
@@ -182,7 +188,35 @@ for (const lang of ['en', 'ar']) {
     const m = await page.evaluate(() => { const s = getComputedStyle(document.querySelector('.adm-card-lead')); return {a: s.animationName, t: s.transitionProperty}; });
     assert.equal(m.a, 'adm-lane-in');
     assert.match(m.t, /transform/);
+    // The entry animation uses fill-mode backwards, so once it ends it no longer holds the transform and hover can lift.
+    await page.waitForFunction(() => document.getAnimations().every(a => a.playState !== 'running'));
+    const card = page.locator('.adm-card-lead').first();
+    assert.equal(await card.evaluate(e => getComputedStyle(e).transform), 'none', 'at rest');
+    await card.hover();
+    await page.waitForFunction(() => getComputedStyle(document.querySelector('.adm-card-lead:hover')).transform === 'matrix(1, 0, 0, 1, 0, -2)', null, {timeout: 3000});
+    assert.equal(await card.evaluate(e => getComputedStyle(e).transform), 'matrix(1, 0, 0, 1, 0, -2)', 'lifted 2px on hover');
   });
+
+  await journey('lanes always ask for newest first, whatever the table is sorted by', lang, async page => {
+    await signIn(page);
+    await page.goto(BASE + '/admin/leads?ordering=status', {waitUntil: 'networkidle'});
+    await page.waitForSelector('.adm-leads');
+    assert.match((await page.request.get(BASE + '/__last').then(r => r.json())).leads, /ordering=status/, 'the table keeps its sort');
+    await page.locator('.adm-viewtoggle button').nth(1).click();
+    await page.waitForSelector('.adm-lane');
+    const last = (await page.request.get(BASE + '/__last').then(r => r.json())).leads;
+    assert.match(last, /ordering=-created_at/, 'lanes: ' + last);
+    assert.doesNotMatch(last, /ordering=status/);
+    assert.match(url(page), /ordering=status/, 'the table sort is kept in the address for when you go back');
+  });
+
+  await journey('a status the page does not know gets its own lane, and no request disappears', lang, async page => {
+    await openLanes(page);
+    const lanes = await page.evaluate(() => [...document.querySelectorAll('.adm-lane')].map(l => ({title: l.querySelector('h3 span').textContent.trim(), cards: l.querySelectorAll('.adm-card-lead').length})));
+    assert.equal(lanes.length, 10, 'nine known lanes and one more');
+    assert.deepEqual(lanes[9], {title: 'on_hold', cards: 1});
+    assert.equal(lanes.reduce((n, l) => n + l.cards, 0), 25, 'every row is in a lane');
+  }, {unknownStatus: true});
   await journey('reduced motion: no animation, no transition on the cards', lang, async page => {
     await openLanes(page);
     const m = await page.evaluate(() => { const s = getComputedStyle(document.querySelector('.adm-card-lead')); return {a: s.animationName, t: s.transitionDuration}; });

@@ -4,7 +4,7 @@
 import React,{useState} from 'react';
 import {Boundary,Empty,Forbidden,Notice,PageFrame,Pager,Part,Query,Skeleton,go,useApi,when,type Ctx} from './frame';
 import {quoteAr,roleAr,statusAr,statuses} from './labels';
-import LeadsTable,{safeOrdering,type Lead} from './LeadsTable';
+import LeadsTable,{DEFAULT_ORDERING,safeOrdering,type Lead} from './LeadsTable';
 import LeadsLanes from './LeadsLanes';
 export {Overview} from './kpi';
 
@@ -43,9 +43,10 @@ export function Leads({ctx}:{ctx:Ctx}){
  // The free-text search can hold an email or a phone number, so it stays in state and never goes in the URL.
  const [q,setQ]=useState('');
  const status=search.get('status')||'',quote=search.get('quote_status')||'',ordering=safeOrdering(search.get('ordering')),ref=search.get('ref')||'';
- // Lanes show the newest LANE_ROWS requests of the same list (the server caps a page at 100); the table pages by PAGE.
+ // Lanes show the newest LANE_ROWS requests of the same list (the server caps a page at 100), always newest first whatever
+ // the table is sorted by, so the "newest N of M" note is true. The table pages by PAGE and keeps the URL ordering.
  const lanes=search.get('view')==='lanes';
- const url='/api/v1/admin/leads/?'+qs({search:q,status,quote_status:quote,ordering,page:lanes?'1':String(page),page_size:String(lanes?LANE_ROWS:PAGE)});
+ const url='/api/v1/admin/leads/?'+qs({search:q,status,quote_status:quote,ordering:lanes?DEFAULT_ORDERING:ordering,page:lanes?'1':String(page),page_size:String(lanes?LANE_ROWS:PAGE)});
  // Until the new list route is deployed (404), fall back to the list the old console used, filtered here in the browser.
  const size=lanes?LANE_ROWS:PAGE;const legacy=async():Promise<Page<Lead>|null>=>{const r=await ctx.authed('/api/admin/requests');if(!r.ok)return null;const d=await r.json() as {requests:LegacyRow[]};const all=d.requests.filter(x=>(!status||x.status===status)&&(!q||[x.reference,x.name,x.organization,x.email,x.kind].join(' ').toLowerCase().includes(q.toLowerCase())));return {count:all.length,page,total_pages:Math.max(1,Math.ceil(all.length/size)),results:all.slice((page-1)*size,page*size)};};
  const [api,retry]=useApi<Page<Lead>>(ctx.authed,url,t,legacy);
