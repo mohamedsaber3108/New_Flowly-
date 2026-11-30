@@ -1,10 +1,12 @@
 from django.urls import path
 
 from . import staff_api as v
+from .stale_leads import StaleLeadListView
 
 # /api/v1/admin/... read-only staff API for the web admin (FLW-ADM-01)
 staff_patterns = [
     path("admin/leads/", v.LeadListView.as_view(), name="staff-leads"),
+    path("admin/leads/stale/", StaleLeadListView.as_view(), name="staff-leads-stale"),  # FLW-ADM-12, before <reference>
     path("admin/leads/<str:reference>/", v.LeadDetailView.as_view(), name="staff-lead-detail"),
     path("admin/kpis/", v.KpiView.as_view(), name="staff-kpis"),
     path("admin/team/", v.TeamMemberListView.as_view(), name="staff-team"),
