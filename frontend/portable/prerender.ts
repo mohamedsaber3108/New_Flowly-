@@ -9,8 +9,8 @@
 //
 // English only: the site has one URL per page and the language is a browser setting; hreflang needs language URLs
 // first (owner decision). The canonical origin comes from SITE_ORIGIN, else PUBLIC_ORIGIN, else backend/.env
-// (PUBLIC_ORIGIN or FRONTEND_URL, the values Django already uses). Without one (CI) the links are path-only and a
-// warning is printed. shortcut: path-only canonical in that case; set SITE_ORIGIN in CI if previews need absolute URLs.
+// (PUBLIC_ORIGIN or FRONTEND_URL, the values Django already uses). Non-public hosts are refused. The deploy build
+// (FLOWLY_DEPLOY_BUILD=1) fails without a public origin; a dev or CI build stays path-only with a warning.
 import fs from 'node:fs';
 import path from 'node:path';
 import type {Plugin} from 'vite';
@@ -20,23 +20,47 @@ const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replac
 // JSON inside <script>: "<" is escaped so no text can close the script element early.
 const jsonLd = (blocks: Record<string, unknown>[]) => blocks.map(b => `<script type="application/ld+json">${JSON.stringify(b).replace(/</g, '\\u003c')}</script>`).join('');
 
-export function siteOrigin(root: string): string {
+// A canonical must point at the public site: localhost, loopback, private-range, link-local and .local hosts are
+// refused (a dev FRONTEND_URL such as http://localhost:5173 must never reach the live pages).
+export function isPublicHost(host: string): boolean {
+  const h = host.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '');
+  if (!h.includes('.') && !h.includes(':')) return false; // "localhost", bare machine names
+  if (h === 'localhost' || h.endsWith('.localhost') || h.endsWith('.local') || h.endsWith('.internal')) return false;
+  const v4 = /^(\d+)\.(\d+)\.\d+\.\d+$/.exec(h);
+  if (v4) {
+    const [a, b] = [Number(v4[1]), Number(v4[2])];
+    return !(a === 0 || a === 10 || a === 127 || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) ||
+      (a === 192 && b === 168) || (a === 100 && b >= 64 && b <= 127));
+  }
+  if (h.includes(':')) return !(h === '::' || h === '::1' || /^f[cd]/.test(h) || /^fe[89ab]/.test(h) || h.startsWith('::ffff:'));
+  return true;
+}
+
+export type OriginResult = {origin: string; refused: string[]};
+/** The public origin for canonical links, from SITE_ORIGIN, PUBLIC_ORIGIN, then backend/.env (PUBLIC_ORIGIN,
+ * FRONTEND_URL). The first public http(s) value wins; non-public values are listed in "refused". */
+export function siteOrigin(root: string): OriginResult {
+  const refused: string[] = [];
   const pick = (v?: string) => {
-    if (!v) return '';
-    try { const u = new URL(v.trim()); return /^https?:$/.test(u.protocol) ? u.origin : ''; } catch { return ''; }
+    if (!v || !v.trim()) return '';
+    try {
+      const u = new URL(v.trim());
+      if (/^https?:$/.test(u.protocol) && isPublicHost(u.hostname)) return u.origin;
+      refused.push(u.origin);
+    } catch { refused.push('(not a URL)'); }
+    return '';
   };
   const fromEnv = pick(process.env.SITE_ORIGIN) || pick(process.env.PUBLIC_ORIGIN);
-  if (fromEnv) return fromEnv;
+  if (fromEnv) return {origin: fromEnv, refused};
   const envFile = path.resolve(root, '..', '..', 'backend', '.env');
-  if (fs.existsSync(envFile)) {
-    const text = fs.readFileSync(envFile, 'utf8'); // read two keys only; nothing else of this file is used or logged
-    for (const key of ['PUBLIC_ORIGIN', 'FRONTEND_URL']) {
-      const m = new RegExp('^' + key + '=(.*)$', 'm').exec(text);
-      const o = pick(m?.[1]?.replace(/^["']|["']$/g, ''));
-      if (o) return o;
-    }
+  let text = '';
+  try { text = fs.readFileSync(envFile, 'utf8'); } catch { /* missing or unreadable: no origin from it */ }
+  for (const key of ['PUBLIC_ORIGIN', 'FRONTEND_URL']) { // two keys only; nothing else of this file is used or logged
+    const m = new RegExp('^' + key + '=(.*)$', 'm').exec(text);
+    const o = pick(m?.[1]?.replace(/^["']|["']$/g, ''));
+    if (o) return {origin: o, refused};
   }
-  return '';
+  return {origin: '', refused};
 }
 
 export function headFor(shell: string, meta: PageMeta | null, origin: string): string {
@@ -65,8 +89,17 @@ export function prerenderHead(): Plugin {
       const shellFile = path.join(outDir, 'index.html');
       if (!fs.existsSync(shellFile)) return; // not the client build
       const shell = fs.readFileSync(shellFile, 'utf8');
-      const origin = siteOrigin(root);
-      if (!origin) console.warn('[prerender] no SITE_ORIGIN / PUBLIC_ORIGIN: canonical and og:url links are path-only');
+      const {origin, refused} = siteOrigin(root);
+      if (refused.length) console.warn('[prerender] refused non-public origin(s): ' + refused.join(', '));
+      if (!origin) {
+        // The deploy build (deploy/build-frontend.sh sets FLOWLY_DEPLOY_BUILD=1) must not ship path-only canonicals.
+        if (process.env.FLOWLY_DEPLOY_BUILD === '1') {
+          throw new Error('[prerender] deploy build without a public site origin. Set SITE_ORIGIN (or PUBLIC_ORIGIN in ' +
+            'backend/.env) to the public https address, for example SITE_ORIGIN=https://flowly.example. ' +
+            'localhost, 127.x, private-range and .local addresses are refused.');
+        }
+        console.warn('[prerender] no public SITE_ORIGIN / PUBLIC_ORIGIN: canonical and og:url links are path-only (dev build)');
+      }
       let count = 0;
       for (const p of sitePaths()) {
         if (p === '/') continue; // the shell itself, below

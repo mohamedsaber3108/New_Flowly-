@@ -9,7 +9,7 @@ export function robotsText(origin:string){return `User-agent: *\nAllow: /\nDisal
 export const SITE_NAME='Flowly';
 export const DEFAULT_TITLE='Flowly — Intelligence in motion';
 export const DEFAULT_DESCRIPTION='Flowly connects AI, software and automation around your business. Explore AI ERP, private AI, digital government and connected solutions.';
-const LOGO='/brand/usam-logo.png'; // the logo already shipped in public/brand
+const LOGO='/favicon.svg'; // Flowly's own symbol (brand/Flowly-Brand-Identity.html: "the symbol alone for the favicon")
 const BASE_PAGES:Record<string,{title:string;description:string}>={
  '/':{title:DEFAULT_TITLE,description:DEFAULT_DESCRIPTION},
  '/services':{title:'All solutions — Flowly',description:'Explore connected services across intelligence, operations, growth and digital experiences. Build a focused solution—or connect the whole picture.'},

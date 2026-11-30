@@ -118,6 +118,8 @@ for (const [p, m] of Object.entries(pages)) {
     assert.deepEqual(bannedKeys(m.ld), [], 'no offers, prices, ratings or reviews');
     const org = m.ld.find(b => b['@type'] === 'Organization');
     assert(org && org.name === 'Flowly' && org.url === origin + '/', 'Organization');
+    assert.equal(org.logo, origin + '/favicon.svg', "Organization logo is Flowly's own symbol");
+    assert.doesNotMatch(JSON.stringify(m.ld), /usam/i, 'no USAM logo in the Flowly Organization');
     if (p === '/') {
       assert.equal(m.canonical, undefined, 'the root is also the fallback page: no canonical');
       assert.equal(m.ld.length, 1, 'root: Organization only');
