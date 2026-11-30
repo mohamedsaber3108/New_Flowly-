@@ -253,8 +253,14 @@ def _bulk_leads(count):
     from apps.leads.models import Request
 
     Request.objects.bulk_create(
-        Request(reference=f"FLW-CAP-{n:05d}", kind="contact", audience="business", name="n", email="n@example.test",
-                organization="o")
+        Request(
+            reference=f"FLW-CAP-{n:05d}",
+            kind="contact",
+            audience="business",
+            name="n",
+            email="n@example.test",
+            organization="o",
+        )
         for n in range(count)
     )
 
@@ -276,5 +282,11 @@ def test_the_real_cap_5000_is_allowed_and_5001_is_refused():
 def _bulk_leads_extra():
     from apps.leads.models import Request
 
-    Request.objects.create(reference="FLW-CAP-EXTRA", kind="contact", audience="business", name="n",
-                           email="n@example.test", organization="o")
+    Request.objects.create(
+        reference="FLW-CAP-EXTRA",
+        kind="contact",
+        audience="business",
+        name="n",
+        email="n@example.test",
+        organization="o",
+    )

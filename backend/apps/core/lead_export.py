@@ -174,8 +174,10 @@ class LeadExportView(StaffReadView, APIView):
         leads = list(_filtered_queryset(filters_in)[: EXPORT_MAX_ROWS + 1])
         if len(leads) > EXPORT_MAX_ROWS:
             raise serializers.ValidationError(
-                {"filters": f"More than {EXPORT_MAX_ROWS} leads match; the limit is {EXPORT_MAX_ROWS}. "
-                 "Narrow the filters and try again."}
+                {
+                    "filters": f"More than {EXPORT_MAX_ROWS} leads match; the limit is {EXPORT_MAX_ROWS}. "
+                    "Narrow the filters and try again."
+                }
             )
         count = len(leads)
         filename = f"Flowly-leads-{timezone.localdate().isoformat()}.csv"
