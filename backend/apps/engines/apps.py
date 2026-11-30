@@ -6,6 +6,7 @@ class EnginesConfig(AppConfig):
     name = "apps.engines"
 
     def ready(self):
+        from . import signals  # noqa: F401 - connects the leads signals to the bus (dispatch_uid: connected once)
         from .setup import initialize_engines
 
         initialize_engines()

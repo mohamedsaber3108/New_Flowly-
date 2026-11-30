@@ -1,6 +1,6 @@
 import logging
 
-from .builtin import AnalyticsEngine, AuditEngine, LeadsEngine
+from .builtin import AnalyticsEngine, AuditEngine, LeadsEngine, NotificationsEngine, PermissionsEngine
 from .registry import EngineRegistry
 
 logger = logging.getLogger("engines.setup")
@@ -14,7 +14,7 @@ def initialize_engines() -> None:
     if _initialized:
         return
     _initialized = True
-    for cls in (LeadsEngine, AuditEngine, AnalyticsEngine):
+    for cls in (LeadsEngine, AuditEngine, AnalyticsEngine, NotificationsEngine, PermissionsEngine):
         engine = cls()
         EngineRegistry.register(engine)
         engine.setup()

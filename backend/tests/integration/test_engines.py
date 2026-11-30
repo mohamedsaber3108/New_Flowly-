@@ -123,7 +123,7 @@ def test_disabled_engine_is_listed_and_not_probed(isolated):
 
 
 def test_builtin_engines_are_registered_at_startup():
-    assert {"leads", "audit", "analytics"} <= set(EngineRegistry.all())
+    assert {"leads", "audit", "analytics", "notifications", "permissions"} <= set(EngineRegistry.all())
 
 
 def test_starting_twice_does_not_register_twice():
@@ -134,7 +134,7 @@ def test_starting_twice_does_not_register_twice():
     config.ready()
     initialize_engines()
     assert (sorted(EngineRegistry.all()), len(EventBus.get_handlers("request.created"))) == before
-    assert before[1] == 1
+    assert before[1] == 2  # analytics and notifications
 
 
 def test_a_fresh_start_twice_registers_each_engine_once(isolated):
@@ -142,8 +142,8 @@ def test_a_fresh_start_twice_registers_each_engine_once(isolated):
     try:
         initialize_engines()
         initialize_engines()
-        assert sorted(EngineRegistry.all()) == ["analytics", "audit", "leads"]
-        assert len(EventBus.get_handlers("request.created")) == 1
+        assert sorted(EngineRegistry.all()) == ["analytics", "audit", "leads", "notifications", "permissions"]
+        assert len(EventBus.get_handlers("request.created")) == 2
     finally:
         setup._initialized = True  # the real process was already started
 
@@ -228,7 +228,7 @@ def test_response_matches_the_contract():
         if row["health"]["last_ok_at"]:
             datetime.fromisoformat(row["health"]["last_ok_at"])
     names = {r["name"]: r for r in body["engines"]}
-    assert {"leads", "audit", "analytics"} <= set(names)
+    assert {"leads", "audit", "analytics", "notifications", "permissions"} == set(names)  # five engines
     assert all(r["health"]["last_error"] is None for r in names.values())
     assert names["analytics"]["subscribed_events"] == ["request.created", "request.status_changed"]
 
