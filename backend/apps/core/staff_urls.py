@@ -12,4 +12,5 @@ staff_patterns = [
     path("admin/security/", v.SecurityOverviewView.as_view(), name="staff-security"),
     path("admin/settings/", v.SettingsView.as_view(), name="staff-settings"),
     path("admin/engines/", v.EnginesView.as_view(), name="staff-engines"),
+    path("admin/flags/", v.FlagsView.as_view(), name="staff-flags"),
 ]
