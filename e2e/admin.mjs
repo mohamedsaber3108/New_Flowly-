@@ -80,6 +80,8 @@ const server = http.createServer(async (req, res) => {
   if (url.pathname.startsWith('/api/')) {
     if (!cookie) return send(401, {success: false, message: 'Sign in.', errors: null});
     if (url.pathname === '/api/v1/admin/leads/' && fail.has('delay-leads')) await new Promise(r => setTimeout(r, 900));
+    // slow answer for the unfiltered list only: the older request finishes after the newer one
+    if (url.pathname === '/api/v1/admin/leads/' && fail.has('slow-unfiltered-leads') && !url.searchParams.get('status')) await new Promise(r => setTimeout(r, 1500));
     const r = api(req, url, cookie);
     return r ? send(r.status, r.body) : send(404, {success: false, message: 'Not found.', errors: null});
   }
@@ -190,6 +192,8 @@ for (const lang of ['en', 'ar']) {
     await page.waitForSelector('.adm-leads');
     await page.locator('.adm-filters select').first().selectOption('confirmed');
     await page.waitForFunction(() => location.search.includes('status=confirmed'));
+    // wait for the filtered answer (the list shows a skeleton while it loads), then check it
+    await page.waitForFunction(() => { const n = document.querySelectorAll('.adm-leads tbody tr').length; return n > 0 && n < 20; }, null, {timeout: 5000});
     const rows = await page.locator('.adm-leads tbody tr').count();
     assert(rows > 0 && rows < 25, 'filtered list');
     await navLinks(page).evaluateAll(as => as.find(a => a.getAttribute('href') === '/admin/team')?.click());
@@ -198,6 +202,7 @@ for (const lang of ['en', 'ar']) {
     assert.equal(here_(page), '/admin/leads?status=confirmed');
     await page.goBack(); await page.waitForFunction(() => location.search === '');
     assert.equal(here_(page), '/admin/leads');
+    await page.waitForFunction(() => document.querySelectorAll('.adm-leads tbody tr').length === 20, null, {timeout: 5000});
     assert.equal(await page.locator('.adm-leads tbody tr').count(), 20, 'unfiltered list is back, 20 per page');
     await page.goForward(); await page.waitForFunction(() => location.search.includes('status=confirmed'));
     await page.goBack(); await page.goBack(); await page.waitForURL(/\/admin$/);
@@ -205,22 +210,24 @@ for (const lang of ['en', 'ar']) {
 
   await journey('viewer sees fewer sections and cannot open a hidden one', lang, async page => {
     await signIn(page, 'viewer@example.test');
-    assert.deepEqual(await navLinks(page).evaluateAll(as => as.map(a => a.getAttribute('href'))), ['/admin', '/admin/leads', '/admin/settings'], 'viewer: overview, leads, settings');
-    await page.goto(BASE + '/admin/audit', {waitUntil: 'networkidle'});
-    await page.waitForSelector('.adm-notice');
-    assert.equal(await page.locator('.adm-table').count(), 0, 'no audit data for a viewer');
+    assert.deepEqual(await navLinks(page).evaluateAll(as => as.map(a => a.getAttribute('href'))), ['/admin', '/admin/leads', '/admin/team', '/admin/settings', '/admin/engines', '/admin/ai'], 'viewer: the same reads as the server gives (permissions.py): no audit, no security');
+    for (const hidden of ['/admin/audit', '/admin/security']) {
+      await page.goto(BASE + hidden, {waitUntil: 'networkidle'});
+      await page.waitForSelector('.adm-notice');
+      assert.equal(await page.locator('.adm-table, .adm-card').count(), 0, 'no data at ' + hidden + ' for a viewer');
+    }
     await page.goto(BASE + '/admin/team', {waitUntil: 'networkidle'});
-    await page.waitForSelector('.adm-notice');
-    assert.equal(await page.locator('.adm-table').count(), 0, 'no team data for a viewer');
+    await page.waitForSelector('.adm-matrix table');
+    assert.equal(await page.locator('.adm-table').first().locator('tbody tr').count(), 3, 'team list is readable by a viewer');
     await page.goto(BASE + '/admin/leads?ref=FLW-20261104-00000001', {waitUntil: 'networkidle'});
     await page.waitForSelector('.adm-detail select');
     assert.equal(await page.locator('.adm-detail select').isDisabled(), true, 'viewer cannot change the status');
     assert.equal(await page.locator('.adm-detail button.primary').count(), 0, 'no save button');
   });
 
-  await journey('staff: no Team, Audit, Security; has Settings and Engines', lang, async page => {
+  await journey('staff: no Audit, Security; has Team, Settings and Engines', lang, async page => {
     await signIn(page, 'staff@example.test');
-    assert.deepEqual(await navLinks(page).evaluateAll(as => as.map(a => a.getAttribute('href'))), ['/admin', '/admin/leads', '/admin/settings', '/admin/engines', '/admin/ai']);
+    assert.deepEqual(await navLinks(page).evaluateAll(as => as.map(a => a.getAttribute('href'))), ['/admin', '/admin/leads', '/admin/team', '/admin/settings', '/admin/engines', '/admin/ai']);
     await page.goto(BASE + '/admin/security', {waitUntil: 'networkidle'});
     await page.waitForSelector('.adm-notice');
     assert.equal(await page.locator('.adm-card').count(), 0, 'no security data for staff');
@@ -338,9 +345,11 @@ for (const lang of ['en', 'ar']) {
     await page.goto(BASE + '/admin/leads', {waitUntil: 'networkidle'});
     await page.waitForSelector('.adm-leads tbody tr');
     const sortBtns = page.locator('.adm-leads thead th button');
+    await page.waitForSelector('.adm-leads thead th[aria-sort="descending"]', {timeout: 5000});
     assert.equal(await page.locator('.adm-leads thead th[aria-sort="descending"]').count(), 1, 'default: newest first');
     await sortBtns.nth(0).click();
     await page.waitForFunction(() => location.search === '?ordering=created_at');
+    await page.waitForSelector('.adm-leads thead th[aria-sort="ascending"]', {timeout: 5000}); // the URL changes a moment before the header
     assert.equal(await page.locator('.adm-leads thead th[aria-sort="ascending"]').count(), 1);
     await sortBtns.nth(1).click();
     await page.waitForFunction(() => location.search === '?ordering=status');
@@ -425,7 +434,35 @@ for (const lang of ['en', 'ar']) {
     await page.keyboard.press('Escape');
     assert.equal(await page.locator('[role="menu"]').count(), 0, 'Escape closes');
     assert.equal(await page.evaluate(() => document.activeElement?.getAttribute('aria-haspopup')), 'menu', 'focus returns to the row button');
+    // Tab closes the menu and focus continues from the row button, never into the portal at the end of the page
+    const first = btns.first();
+    await first.focus();
+    await page.keyboard.press('Enter');
+    await items.first().waitFor();
+    await page.keyboard.press('Tab');
+    assert.equal(await page.locator('[role="menu"]').count(), 0, 'Tab closes the menu');
+    const where2 = await page.evaluate(() => { const a = document.activeElement; return {inTable: !!a?.closest('.adm-leads'), isRowButton: a?.getAttribute('aria-haspopup') === 'menu', tag: a?.tagName}; });
+    assert.deepEqual([where2.inTable, where2.isRowButton], [true, false], 'focus moved on to the next control in the table: ' + JSON.stringify(where2));
+    // Shift+Tab goes the other way and also closes it
+    await first.focus();
+    await page.keyboard.press('Enter');
+    await items.first().waitFor();
+    await page.keyboard.press('Shift+Tab');
+    assert.equal(await page.locator('[role="menu"]').count(), 0, 'Shift+Tab closes the menu');
+    assert.equal(await page.evaluate(() => !document.activeElement?.closest('[role="menu"]') && document.activeElement !== document.body), true, 'focus is on the page, not lost');
   }, {width: 1366, height: 700});
+
+  await journey('an older, slower answer never replaces the newer one (stale response guard)', lang, async page => {
+    await signIn(page);
+    await page.request.get(BASE + '/__fail?name=slow-unfiltered-leads');
+    await page.goto(BASE + '/admin/leads', {waitUntil: 'domcontentloaded'});
+    await page.waitForSelector('.adm-filters select');
+    await page.locator('.adm-filters select').first().selectOption('confirmed');
+    await page.waitForFunction(() => document.querySelectorAll('.adm-leads tbody tr').length === 8, null, {timeout: 5000});
+    await page.waitForTimeout(2200); // the slow, unfiltered answer (25 rows) arrives now and must be ignored
+    assert.equal(await page.locator('.adm-leads tbody tr').count(), 8, 'still the 8 confirmed rows');
+    assert.match(here_(page), /status=confirmed/);
+  });
 
   await journey('leads table: failed list shows the error with request id and no rows', lang, async page => {
     await signIn(page);
@@ -509,16 +546,31 @@ for (const lang of ['en', 'ar']) {
   await journey('KPI tick: whole numbers tick as whole numbers, one decimal only where the API has one, % in the win-rate tooltip', lang, async page => {
     await signIn(page);
     await page.request.get(BASE + '/__fail?name=kpi-decimal');
-    await page.goto(BASE + '/admin', {waitUntil: 'networkidle'});
-    // sample the card numbers on every frame while they count up
-    const seen = await page.evaluate(() => new Promise(resolve => {
-      const out = new Set(), end = performance.now() + 1200;
-      const sample = () => { document.querySelectorAll('.adm-kpi .adm-big').forEach((el, i) => out.add(i + ':' + el.textContent.trim())); if (performance.now() < end) requestAnimationFrame(sample); else resolve([...out]); };
-      sample();
-    }));
-    const whole = seen.filter(s => /^0:/.test(s) || /^2:/.test(s));
-    assert(whole.length > 0);
-    for (const s of whole) assert.doesNotMatch(s.replace(/^\d:/, '').match(/^[\d٠-٩.٫,]+/)?.[0] || '', /[.٫,]/, 'whole number card never shows a decimal: ' + s);
+    // The sampler is installed before the page loads and runs on every frame from the first one, so it sees the
+    // numbers while they count up (mid animation) and after (the end), not only the end.
+    await page.addInitScript(() => {
+      window.__seen = {0: [], 1: [], 2: []};
+      const lead = s => (s.trim().match(/^[\d٠-٩.٫,]+/) || [''])[0];
+      const tick = () => { document.querySelectorAll('.adm-kpi .adm-big').forEach((el, i) => { const v = lead(el.textContent); const a = window.__seen[i]; if (a && v && a[a.length - 1] !== v) a.push(v); }); requestAnimationFrame(tick); };
+      requestAnimationFrame(tick);
+    });
+    await page.goto(BASE + '/admin', {waitUntil: 'commit'});
+    await page.waitForSelector('.adm-kpi .adm-big');
+    await page.waitForTimeout(1800);
+    const seen = await page.evaluate(() => window.__seen);
+    const num = s => parseFloat(s.replace(/[٠-٩]/g, d => '٠١٢٣٤٥٦٧٨٩'.indexOf(d)).replace('٫', '.').replace(/,|٬/g, ''));
+    for (const i of [0, 2]) { // all requests (25) and stale (4): whole numbers
+      const vals = seen[i];
+      const final = num(vals[vals.length - 1]);
+      assert.equal(final, i === 0 ? 25 : 4, 'card ' + i + ' ends on its final value');
+      assert(vals.length >= 3, 'card ' + i + ' was seen mid animation, not only at the end: ' + vals.join(' > '));
+      assert(vals.slice(0, -1).some(v => num(v) < final), 'an intermediate value below the final one was seen: ' + vals.join(' > '));
+      for (const v of vals) assert.doesNotMatch(v, /[.٫]/, 'whole number card never shows a decimal: ' + vals.join(' > '));
+    }
+    const rv = seen[1]; // time to first reply: 2.5, one decimal allowed
+    assert.equal(num(rv[rv.length - 1]), 2.5, 'ends on 2.5: ' + rv.join(' > '));
+    assert(rv.length >= 3, 'seen mid animation: ' + rv.join(' > '));
+    for (const v of rv) assert(Math.abs(num(v) * 10 - Math.round(num(v) * 10)) < 1e-9, 'at most one decimal: ' + v);
     const reply = page.locator('.adm-kpi', {hasText: ar ? 'زمن أول رد' : 'Time to first reply'}).locator('.adm-big');
     assert.match((await reply.innerText()).trim(), /^(2\.5|٢٫٥)/, 'final value keeps its one decimal');
     const win = page.locator('.adm-kpi', {hasText: ar ? 'نسبة الفوز' : 'Win rate'});
@@ -528,6 +580,23 @@ for (const lang of ['en', 'ar']) {
     assert.match(await win.locator('.recharts-tooltip-wrapper').innerText(), /40\s*%/, 'tooltip shows the unit');
   }, {width: 1366, height: 900}, {reducedMotion: 'no-preference'});
 
+  await journey('KPI tick under reduced motion: only the final values are ever shown', lang, async page => {
+    await signIn(page);
+    await page.request.get(BASE + '/__fail?name=kpi-decimal');
+    await page.addInitScript(() => {
+      window.__seen = {0: [], 1: [], 2: []};
+      const lead = s => (s.trim().match(/^[\d٠-٩.٫,]+/) || [''])[0];
+      const tick = () => { document.querySelectorAll('.adm-kpi .adm-big').forEach((el, i) => { const v = lead(el.textContent); const a = window.__seen[i]; if (a && v && a[a.length - 1] !== v) a.push(v); }); requestAnimationFrame(tick); };
+      requestAnimationFrame(tick);
+    });
+    await page.goto(BASE + '/admin', {waitUntil: 'commit'});
+    await page.waitForSelector('.adm-kpi .adm-big');
+    await page.waitForTimeout(1200);
+    const seen = await page.evaluate(() => window.__seen);
+    const num = s => parseFloat(s.replace(/[٠-٩]/g, d => '٠١٢٣٤٥٦٧٨٩'.indexOf(d)).replace('٫', '.'));
+    assert.deepEqual([seen[0].map(num), seen[1].map(num), seen[2].map(num)], [[25], [2.5], [4]], 'one value per card, the final one: ' + JSON.stringify(seen));
+  }, {width: 1366, height: 900}, {reducedMotion: 'reduce'});
+
   await journey('team page: list from the API, read-only, with the role matrix (owner, staff, viewer)', lang, async page => {
     await signIn(page);
     await page.goto(BASE + '/admin/team', {waitUntil: 'networkidle'});
@@ -536,7 +605,11 @@ for (const lang of ['en', 'ar']) {
     assert.equal(await page.locator('main button:not(.adm-btn)').count(), 0, 'no write controls');
     assert.equal(await page.locator('.adm-matrix thead th').count(), 4, 'action + 3 roles');
     const rows = await page.locator('.adm-matrix tbody tr').evaluateAll(trs => trs.map(tr => [...tr.querySelectorAll('td')].map(td => td.querySelector('.adm-yes') ? 1 : 0)));
-    assert.deepEqual(rows, [[1, 1, 1], [1, 1, 1], [1, 1, 1], [1, 1, 0], [1, 1, 0], [1, 0, 0], [1, 0, 0], [1, 0, 0]], 'matrix: owner, staff, viewer (PR 27: viewer sees overview, leads, settings; team, audit, security owner only)');
+    assert.deepEqual(rows, [[1, 1, 1], [1, 1, 1], [1, 1, 1], [1, 1, 0], [1, 1, 1], [1, 1, 1], [1, 0, 0], [1, 0, 0]], 'matrix: owner, staff, viewer (server: all three read leads, overview, team, settings, engines; audit and security owner only)');
+    // the matrix is tied to the server file: if the server rule changes, this fails until the matrix is updated
+    const perms = fs.readFileSync(path.join(here, '..', 'backend', 'apps', 'core', 'permissions.py'), 'utf8');
+    assert.match(perms, /_SHARED_READS = STAFF_READ_PERMISSIONS - \{"audit:read", "security:read"\}/, 'server: audit and security are the only owner-only reads');
+    assert.match(perms, /"staff": _SHARED_READS, "viewer": _SHARED_READS/, 'server: staff and viewer hold the same reads');
     // the matrix agrees with the sections each role really gets in the sidebar
     const names = await page.locator('.adm-matrix tbody th').allInnerTexts();
     assert.equal(names.length, 8);

@@ -62,7 +62,7 @@ function RowMenu({label,items}:{label:string;items:{label:string;run:()=>void}[]
   else if(e.key==='Home')to(0);
   else if(e.key==='End')to(els.length-1);
   else if(e.key==='Escape'){e.preventDefault();e.stopPropagation();close(true);}
-  else if(e.key==='Tab')close(false);
+  else if(e.key==='Tab')close(true);// focus goes back to the row button first, then Tab moves on from there (no preventDefault)
  }
  return <>
   <button ref={btn} type="button" className="adm-icon" aria-haspopup="menu" aria-expanded={open} aria-label={label} onClick={()=>open?close(false):setOpen(true)} onKeyDown={e=>{if(e.key==='ArrowDown'&&!open){e.preventDefault();setOpen(true);}}}><MoreHorizontal size={16} aria-hidden="true"/></button>

@@ -109,15 +109,16 @@ export function Team({ctx}:{ctx:Ctx}){
   <RoleMatrix ctx={ctx}/>
  </PageFrame>;
 }
-// The role matrix is read only and mirrors the server rules (FL-07, apps/core/permissions.py and the section list in AdminApp):
+// The role matrix is read only and mirrors ROLE_PERMISSIONS in backend/apps/core/permissions.py (leads, analytics, users,
+// settings, engines for all three roles; audit and security for the owner only) and the section list in AdminApp:
 // the server checks every call; this table only explains who can do what.
 const MATRIX:[string,string,boolean,boolean,boolean][]=[
  ['Overview','النظرة العامة',true,true,true],
  ['Leads (read)','الطلبات (قراءة)',true,true,true],
  ['Settings (read)','الإعدادات (قراءة)',true,true,true],
  ['Change a request status or note','تغيير حالة الطلب أو ملاحظته',true,true,false],
- ['Engines and AI','المحرّكات والذكاء الاصطناعي',true,true,false],
- ['Team and roles','الفريق والأدوار',true,false,false],
+ ['Engines (read)','المحرّكات (قراءة)',true,true,true],
+ ['Team and roles (read)','الفريق والأدوار (قراءة)',true,true,true],
  ['Audit','التدقيق',true,false,false],
  ['Security','الأمان',true,false,false],
 ];
