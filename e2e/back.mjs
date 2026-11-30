@@ -44,7 +44,9 @@ const BASE = `http://127.0.0.1:${server.address().port}`;
 const browser = await chromium.launch({executablePath, headless: true, args: ['--no-sandbox']});
 
 const results = [];
+// ONLY=<part of a journey name> runs just the matching journeys; REPEAT=<n> runs the whole set n times (flake hunting).
 async function journey(name, lang, fn) {
+  if (process.env.ONLY && !name.includes(process.env.ONLY)) return;
   const ctx = await browser.newContext({viewport: {width: 1366, height: 900}});
   await ctx.addInitScript(l => { try { localStorage.setItem('flowly-language', l); } catch {} }, lang);
   const page = await ctx.newPage();
@@ -93,6 +95,7 @@ async function toStep(page, n) {
   }
 }
 
+for (let round = 0; round < Math.max(1, Number(process.env.REPEAT) || 1); round++)
 for (const lang of ['en', 'ar']) {
   await journey('1 Back from a service page returns to the list', lang, async page => {
     await page.goto(BASE + '/services?group=ai', {waitUntil: 'networkidle'});
@@ -137,8 +140,12 @@ for (const lang of ['en', 'ar']) {
     for (const s of [3, 2, 1, 0]) { await back(page); await stepIs(page, s); assert.equal(where(page), '/start'); }
     await back(page);
     await isAt(page, '/services', 'Back from step 0 leaves the wizard');
-    await forward(page);
+    // Forward into another document can be served from the back-forward cache, and then goForward() sometimes waits
+    // for a navigation event that never comes (the old 30 s timeout). Start the move from the page and wait for the
+    // state it must produce instead: the address and the wizard at step 0 (aria-current set by the popstate handler).
+    await page.evaluate(() => { setTimeout(() => history.forward(), 0); });
     await isAt(page, '/start', 'Forward returns to the wizard');
+    await stepIs(page, 0);
   });
 
   await journey('3b In-page Back buttons move one step like the browser Back', lang, async page => {

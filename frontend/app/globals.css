@@ -85,7 +85,7 @@ html[dir=rtl] body{font-family:'Readex Pro','Inter Tight',Arial,sans-serif;line-
 .error-summary h2{font-size:15px;margin:0 0 8px;color:#8b2912}
 .error-summary ul{margin:0;padding-inline-start:18px}
 .error-summary a{color:#8b2912;text-decoration:underline;font-size:12px}
-.field-error{display:block;color:#8b2912;font-size:11px;font-weight:600;margin-top:6px}
+.field-error{display:block;color:#8b2912;font-size:11px;font-weight:600;margin:6px 0 0}
 [aria-invalid=true]{border-color:#8b2912!important;box-shadow:0 0 0 1px #8b2912}
 .wizard-counter{font-size:11px;letter-spacing:.02em}
 .wizard-reset{margin-top:14px;font-size:11px;background:none;border:0;padding:0;cursor:pointer;color:var(--muted);text-decoration:underline}

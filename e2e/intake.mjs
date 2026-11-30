@@ -82,7 +82,7 @@ async function checkSummary(page, expected) {
   const links = box.locator('a');
   assert.equal(await links.count(), expected.length, 'one link per error');
   for (let k = 0; k < expected.length; k++) {
-    const {id, name} = expected[k];
+    const {id, name, label} = expected[k]; // label: the field's visible label when it differs from the summary name
     assert.equal(await links.nth(k).getAttribute('href'), '#' + id);
     assert((await links.nth(k).innerText()).startsWith(name), `link names the field "${name}": ` + await links.nth(k).innerText());
     await links.nth(k).click();
@@ -92,8 +92,19 @@ async function checkSummary(page, expected) {
     const control = (await field.evaluate(el => el.matches('input,select,textarea'))) ? field : null;
     const describedBy = await field.getAttribute('aria-describedby');
     assert.equal(describedBy, id + '-err', id + ' points to its own message');
-    assert((await page.locator('#' + describedBy).innerText()).trim().length > 3, 'the message has text');
-    if (control) assert.equal(await control.getAttribute('aria-invalid'), 'true', id + ' is aria-invalid');
+    const message = (await page.locator('#' + describedBy).innerText()).trim();
+    assert(message.length > 3, 'the message has text');
+    if (control) {
+      assert.equal(await control.getAttribute('aria-invalid'), 'true', id + ' is aria-invalid');
+      // the accessible name is the label only: the error message is not part of it (it is the description)
+      if (name !== 'Consent' && name !== 'الموافقة') {
+        const byName = page.getByRole('textbox', {name: label || name, exact: true});
+        assert.equal(await byName.count(), 1, `exactly one textbox is named "${label || name}" (no error text in the name)`);
+        assert.equal(await byName.getAttribute('id'), id);
+      }
+      const snap = await control.ariaSnapshot();
+      assert(!snap.includes(message.slice(0, 15)), id + ': the accessible name does not contain the message: ' + snap);
+    }
   }
 }
 
@@ -127,7 +138,8 @@ for (const lang of ['en', 'ar']) {
     await axe(page, 'step 3');
     await page.locator('#intake-requirements').fill('too short');
     await cont(page).click();
-    await checkSummary(page, [{id: 'intake-requirements', name: ar ? 'التحدّي' : 'The challenge'}]);
+    await checkSummary(page, [{id: 'intake-requirements', name: ar ? 'التحدّي' : 'The challenge',
+      label: ar ? 'ما الوضع الحالي وما الذي تريد تغييره؟' : 'What is happening today, and what would you like to change?'}]);
     await axe(page, 'step 3 with an error');
     const brief = 'We track orders in spreadsheets and prepare weekly reports by hand.';
     await page.locator('#intake-requirements').fill(brief);
@@ -159,6 +171,14 @@ for (const lang of ['en', 'ar']) {
       {id: 'intake-organization', name: ar ? 'الشركة / المؤسسة' : 'Company / organization'},
       {id: 'intake-consent', name: ar ? 'الموافقة' : 'Consent'},
     ]);
+    // number agreement in the title: 4 answers (Arabic: plural form with the number)
+    assert.equal(await page.locator('.error-summary h2').innerText(), ar ? 'توجد مشكلات في ٤ إجابات' : 'There are problems with 4 answers');
+    // two left: the Arabic dual form
+    await page.locator('#intake-name').fill('Test User');
+    await page.locator('#intake-email').fill('test@example.com');
+    await page.locator('form button[type="submit"]').click();
+    await until(async () => (await page.locator('.error-summary a').count()) === 2, 'two errors left');
+    assert.equal(await page.locator('.error-summary h2').innerText(), ar ? 'توجد مشكلتان في إجابتين' : 'There are problems with 2 answers');
     await axe(page, 'step 5 with four errors');
     assert.equal(posted.length, 0, 'nothing was sent');
     // A wrong email gets its own message
@@ -171,6 +191,9 @@ for (const lang of ['en', 'ar']) {
     await page.locator('form button[type="submit"]').click();
     await checkSummary(page, [{id: 'intake-email', name: ar ? 'بريد العمل' : 'Work email'}]);
     assert.match(await page.locator('#intake-email-err').innerText(), /name@company\.com/);
+    // the email inside the sentence keeps its left-to-right order (it sits in <bdi dir="ltr">)
+    assert.equal(await page.locator('#intake-email-err bdi[dir="ltr"]').innerText(), 'name@company.com');
+    assert.equal(await page.locator('.error-summary h2').innerText(), ar ? 'توجد مشكلة في إجابة واحدة' : 'There is a problem with 1 answer');
     await page.locator('#intake-email').fill('test@example.com');
     // the typed contact details survive a reload too; consent has to be given again
     await page.reload({waitUntil: 'networkidle'});
@@ -184,6 +207,71 @@ for (const lang of ['en', 'ar']) {
     assert.equal(posted.length, 1, 'sent once');
     assert.equal(posted[0].email, 'test@example.com');
     assert.equal(await stored(page), null, 'a successful send clears the stored answers');
+  });
+
+  await journey('wizard: a broken or tampered stored value is dropped whole, never crashes, never reaches the send', lang, async page => {
+    const good = {v: 1, audience: 'business', goals: ['ai'], selectedService: '', wantsMeeting: false, date: '', time: '',
+      form: {name: 'Kept Name', email: 'kept@example.com', organization: 'Kept Co', requirements: 'Kept text that is long enough here.'}};
+    const cases = [
+      ['not JSON', '{"v":1,'],
+      ['goals is a string', JSON.stringify({...good, goals: 'ai'})],
+      ['unknown goal', JSON.stringify({...good, goals: ['<img src=x>']})],
+      ['form value is an object', JSON.stringify({...good, form: {...good.form, name: {toString: 1}}})],
+      ['extra form key', JSON.stringify({...good, form: {...good.form, isAdmin: 'true'}})],
+      ['extra top key', JSON.stringify({...good, step: 4})],
+      ['select value not in its list', JSON.stringify({...good, form: {...good.form, budget: 'Free'}})],
+      ['too long', JSON.stringify({...good, form: {...good.form, name: 'x'.repeat(301)}})],
+      ['bad date', JSON.stringify({...good, date: 'tomorrow'})],
+    ];
+    await page.goto(BASE + '/blank-start', {waitUntil: 'networkidle'});
+    for (const [what, raw] of cases) {
+      await page.evaluate(([k, v]) => sessionStorage.setItem(k, v), [STORE, raw]);
+      await page.goto(BASE + '/start', {waitUntil: 'networkidle'});
+      await atStep(page, lang, 0);
+      // dropped whole: nothing of it is shown, and the bad value is gone from storage (an empty fresh one may follow)
+      const now = JSON.parse(await stored(page) || 'null');
+      assert(!now || (now.form.name === '' && !now.goals.length && !('isAdmin' in now.form) && !('step' in now)), what + ': dropped, now ' + JSON.stringify(now).slice(0, 120));
+      for (let s = 0; s < 1; s++) await cont(page).click();
+      await atStep(page, lang, 1);
+      assert.equal(await page.locator('.goal-choice[aria-pressed="true"]').count(), 0, what + ': no goal restored');
+    }
+    // the good value is used, and a send carries only the form's own keys
+    await page.evaluate(([k, v]) => sessionStorage.setItem(k, v), [STORE, JSON.stringify(good)]);
+    await page.goto(BASE + '/start', {waitUntil: 'networkidle'});
+    for (let s = 0; s < 4; s++) await cont(page).click();
+    await atStep(page, lang, 4);
+    assert.equal(await page.locator('#intake-name').inputValue(), 'Kept Name', 'a valid stored value is restored');
+    await page.locator('#intake-consent').check();
+    await page.locator('form button[type="submit"]').click();
+    await page.locator('.success-page').waitFor();
+    assert.equal(posted.length, 1);
+    assert.equal('isAdmin' in posted[0], false);
+  });
+
+  await journey('wizard: after "Clear my answers", Back and Forward cannot skip the step checks', lang, async page => {
+    await page.goto(BASE + '/start', {waitUntil: 'networkidle'});
+    await cont(page).click(); await atStep(page, lang, 1);
+    await page.locator('.goal-choice').first().click();
+    await cont(page).click(); await atStep(page, lang, 2);
+    await page.locator('#intake-requirements').fill('Something long enough to pass the step check.');
+    await cont(page).click(); await atStep(page, lang, 3);
+    await page.locator('.wizard-reset').click();
+    await atStep(page, lang, 0);
+    // the old entries (steps 1 to 3) are still in the history; none of them may show a later step now
+    await page.evaluate(() => { setTimeout(() => history.back(), 0); });
+    await atStep(page, lang, 0);
+    await page.evaluate(() => { setTimeout(() => history.back(), 0); });
+    await atStep(page, lang, 0);
+    await page.evaluate(() => { setTimeout(() => history.forward(), 0); });
+    await atStep(page, lang, 0);
+    await page.evaluate(() => { setTimeout(() => history.forward(), 0); });
+    await atStep(page, lang, 0);
+    assert.equal(await page.locator('textarea').count(), 0, 'the challenge step is not reachable without its check');
+    // and the normal path still checks: no goal any more
+    await cont(page).click(); await atStep(page, lang, 1);
+    await cont(page).click();
+    await page.locator('.error-summary').waitFor();
+    await atStep(page, lang, 1);
   });
 
   await journey('wizard: "Clear my answers" empties the form and the stored answers', lang, async page => {
