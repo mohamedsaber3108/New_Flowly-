@@ -316,6 +316,31 @@ def test_audit_search_by_lead_actor_action_result_and_time():
     assert client.get(f"{BASE}audit/?action=nonsense").status_code == 400
 
 
+def test_audit_date_range_is_whole_cairo_days_on_a_dst_change_day():
+    """The web admin sends plain dates. Egypt moves the clock 00:00 -> 01:00 on Friday 24 April 2026 (UTC+2 -> +3)."""
+    from datetime import datetime
+    from datetime import timezone as dt_tz
+
+    from apps.audit.models import AuditEntry
+
+    owner = OwnerFactory()
+    times = {
+        "before": datetime(2026, 4, 23, 21, 59, tzinfo=dt_tz.utc),  # Cairo 23 Apr 23:59 (+2)
+        "first": datetime(2026, 4, 23, 22, 0, tzinfo=dt_tz.utc),  # Cairo 24 Apr 01:00 (+3), the first minute
+        "last": datetime(2026, 4, 24, 20, 59, tzinfo=dt_tz.utc),  # Cairo 24 Apr 23:59 (+3)
+        "after": datetime(2026, 4, 24, 21, 0, tzinfo=dt_tz.utc),  # Cairo 25 Apr 00:00 (+3)
+    }
+    for label, when in times.items():
+        # entries are append-only (no update), so the test creates each one with its time
+        AuditEntry.objects.create(
+            time=when, action=audit.A.LOGIN_FAILED, result=audit.R.FAILED, target_type="user", target_id=label
+        )
+    body = data(as_user(owner).get(f"{BASE}audit/?time_from=2026-04-24&time_to=2026-04-24&page_size=100"))
+    assert sorted(r["target_id"] for r in body["results"]) == ["first", "last"]
+    # a full time with an offset is not what the filter takes: refused, never silently widened
+    assert as_user(owner).get(f"{BASE}audit/?time_from=2026-04-24T00:00:00%2B03:00").status_code == 400
+
+
 def test_audit_pagination_and_order():
     make_audit()
     client = owner_client()

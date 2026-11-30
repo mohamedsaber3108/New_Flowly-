@@ -33,6 +33,9 @@ const ACTIONS = ['request.status_change', 'auth.login', 'auth.login_failed', 'se
 const AUDIT = Array.from({length: 24}, (_, i) => ({id: i + 1, time: new Date(Date.UTC(2026, 10, 1 + i, 8, 0)).toISOString(), actor_label: i % 2 ? 'staff@example.test' : 'owner@example.test', actor_role: i % 2 ? 'staff' : 'owner',
   action: ACTIONS[i % 4], action_label: ['Request status changed / تغيير حالة الطلب', 'Signed in / تسجيل دخول', 'Sign-in failed / فشل الدخول', 'Settings changed / تغيير الإعدادات'][i % 4],
   target_type: i % 4 === 0 ? 'request' : 'user', target_id: i % 4 === 0 ? LEADS[i].reference : 'u' + (i % 3), result: i % 4 === 2 ? 'failed' : 'success', reason: i % 4 === 2 ? 'bad password' : '', request_id: 'req-audit-' + (i + 1)}));
+// Around Egypt's DST change on Friday 24 April 2026 (clocks 00:00 -> 01:00, UTC+2 -> UTC+3)
+const DST_AUDIT = [['dst-before', '2026-04-23T21:59:00Z'], ['dst-first', '2026-04-23T22:00:00Z'], ['dst-last', '2026-04-24T20:59:00Z'], ['dst-after', '2026-04-24T21:00:00Z']]
+  .map(([target_id, time], i) => ({id: 900 + i, time, actor_label: 'owner@example.test', actor_role: 'owner', action: 'settings.change', action_label: 'Settings changed / تغيير الإعدادات', target_type: 'user', target_id, result: 'success', reason: '', request_id: 'req-dst-' + i}));
 const ok = (data, extra = {}) => ({status: 200, body: {success: true, data, message: '', errors: null}, ...extra});
 const section = (extra) => ({error: false, definition: 'Definition text.', period: 'all time', as_of: new Date().toISOString(), ...extra});
 function api(req, url, role) {
@@ -54,12 +57,16 @@ function api(req, url, role) {
   if (p === '/api/v1/admin/team/') return guard('team') || ok({count: 3, page: 1, total_pages: 1, results: Object.entries(USERS).map(([email, r], i) => ({uuid: 'u' + i, email, full_name: 'Name ' + i, role: r, status: 'active', is_active: true, last_login: null, mfa_enabled: r !== 'viewer'}))});
   if (p === '/api/v1/admin/audit/') {
     const ref = q.get('request');
-    let rows = AUDIT.map(r => ref ? {...r, target_type: 'request', target_id: ref} : r)
+    // like the server's DateFilter (time__date in Africa/Cairo): plain YYYY-MM-DD only, anything else is a 400
+    for (const k of ['time_from', 'time_to']) if (q.get(k) && !/^\d{4}-\d{2}-\d{2}$/.test(q.get(k))) return {status: 400, body: {success: false, data: null, message: 'Enter a valid date.', errors: {[k]: ['Enter a valid date.']}}};
+    const cairoDay = iso => new Intl.DateTimeFormat('en-CA', {timeZone: 'Africa/Cairo', year: 'numeric', month: '2-digit', day: '2-digit'}).format(new Date(iso));
+    let rows = [...AUDIT, ...DST_AUDIT].filter(r => (!q.get('time_from') || cairoDay(r.time) >= q.get('time_from')) && (!q.get('time_to') || cairoDay(r.time) <= q.get('time_to'))).map(r => ref ? {...r, target_type: 'request', target_id: ref} : r)
       .filter(r => (!q.get('action') || r.action === q.get('action')) && (!q.get('result') || r.result === q.get('result')) && (!q.get('actor') || r.actor_label.includes(q.get('actor'))) && (!q.get('request_id') || r.request_id === q.get('request_id')) && (!q.get('search') || JSON.stringify(r).toLowerCase().includes(q.get('search').toLowerCase())));
     rows = [...rows].sort((a, b) => q.get('ordering') === 'time' ? a.time.localeCompare(b.time) : b.time.localeCompare(a.time));
     const page = Number(q.get('page') || 1), size = 20;
     return guard('audit') || ok({count: rows.length, page, total_pages: Math.max(1, Math.ceil(rows.length / size)), results: rows.slice((page - 1) * size, page * size)});
   }
+  if (p === '/api/v1/admin/security/' && fail.has('security-bad-numbers')) return ok({error: false, rules: section({require_staff_mfa: false, shared_admin_token_allowed: false, lockout_attempts: 'five', lockout_seconds: null, session_seconds: 'x'}), mfa: section({team_total: null, enrolled: 'NaN', not_enrolled: undefined}), last_24_hours: section({failed_sign_ins: 'oops', sign_in_locks: null, access_denied: 1, mfa_resets: 0})});
   if (p === '/api/v1/admin/security/') return guard('security') || ok({error: false, rules: section({require_staff_mfa: false, shared_admin_token_allowed: false, lockout_attempts: 5, lockout_seconds: 900}), mfa: section({team_total: 2, enrolled: 1, not_enrolled: 1}), last_24_hours: section({failed_sign_ins: 2, sign_in_locks: 0, access_denied: 1, mfa_resets: 0})});
   if (p === '/api/v1/admin/settings/' && fail.has('settings-error')) return ok({error: true, settings: {error: true, message: 'x'}});
   if (p === '/api/v1/admin/settings/' && fail.has('settings-partial')) return ok({error: false, settings: section({assistant_enabled: true})});
@@ -675,7 +682,7 @@ for (const lang of ['en', 'ar']) {
     await page.locator('.adm-filters input[type="date"]').first().fill('2026-11-05');
     await page.waitForFunction(() => location.search.includes('from=2026-11-05'));
     const lastAuditMatches = async re => { await until(async () => re.test((await (await page.request.get(BASE + '/__last')).json()).audit), 'audit request matches ' + re); };
-    await lastAuditMatches(/time_from=2026-11-05T00/); // the date range reaches the server
+    await lastAuditMatches(/time_from=2026-11-05(&|$)/); // the date range reaches the server as a plain Cairo date
     const search = page.locator('.adm-filters input[type="search"]').first();
     await search.fill('bad password');
     await page.keyboard.press('Enter');
@@ -684,11 +691,41 @@ for (const lang of ['en', 'ar']) {
     await page.goBack(); await page.waitForFunction(() => location.search === '?action=auth.login_failed');
     await page.goBack(); await page.waitForFunction(() => location.search === '');
     await page.waitForFunction(() => document.querySelectorAll('.adm-audit tbody tr').length >= 6);
-    // request id filter
-    const reqBox = page.locator('.adm-filters label', {hasText: ar ? 'معرّف الطلب' : 'Request id'}).locator('input');
-    await reqBox.fill('req-audit-3'); await reqBox.press('Enter');
-    await page.waitForFunction(() => location.search === '?request_id=req-audit-3');
+  });
+
+  await journey('audit: actor email, request id and request reference stay out of the URL but reach the server', lang, async page => {
+    await signIn(page);
+    await page.goto(BASE + '/admin/audit?actor=leak%40example.test&request_id=req-leak', {waitUntil: 'networkidle'});
+    await page.waitForSelector('.adm-audit tbody tr');
+    let last = await (await page.request.get(BASE + '/__last')).json();
+    assert.doesNotMatch(last.audit, /leak/, 'old links with actor or request_id in the URL are not used');
+    const box = name => page.locator('.adm-filters label', {hasText: name}).locator('input');
+    await page.goto(BASE + '/admin/audit', {waitUntil: 'networkidle'});
+    await page.waitForSelector('.adm-audit tbody tr');
+    await box(ar ? 'بريد المنفّذ' : 'Actor email').fill('staff@example'); await box(ar ? 'بريد المنفّذ' : 'Actor email').press('Enter');
+    await until(async () => /actor=staff%40example|actor=staff@example/.test((await (await page.request.get(BASE + '/__last')).json()).audit), 'actor reaches the server');
+    await box(ar ? 'معرّف الطلب' : 'Request id').fill('req-audit-4'); await box(ar ? 'معرّف الطلب' : 'Request id').press('Enter');
     await page.waitForFunction(() => document.querySelectorAll('.adm-audit tbody tr').length === 1, null, {timeout: 5000});
+    await box(ar ? 'رقم الطلب' : 'Request reference').fill(LEADS[3].reference); await box(ar ? 'رقم الطلب' : 'Request reference').press('Enter');
+    await until(async () => (await (await page.request.get(BASE + '/__last')).json()).audit.includes('request=' + LEADS[3].reference), 'reference reaches the server');
+    last = await (await page.request.get(BASE + '/__last')).json();
+    assert.match(last.audit, /request_id=req-audit-4/);
+    assert.equal(here_(page), '/admin/audit', 'the URL holds none of them: ' + here_(page));
+  });
+
+  await journey('audit date range on the DST change day (Cairo, 24 April 2026) is one whole Cairo day', lang, async page => {
+    await signIn(page);
+    await page.goto(BASE + '/admin/audit?from=2026-04-24&to=2026-04-24', {waitUntil: 'networkidle'});
+    await page.waitForSelector('.adm-audit tbody tr');
+    const last = await (await page.request.get(BASE + '/__last')).json();
+    assert.match(last.audit, /time_from=2026-04-24&/, 'plain date, no time or offset');
+    assert.match(last.audit, /time_to=2026-04-24&/);
+    const targets = await page.locator('.adm-audit tbody tr td:nth-child(4)').allInnerTexts();
+    assert.deepEqual(targets.map(s => s.trim().split(/\s+/).pop()).sort(), ['dst-first', 'dst-last'], 'first minute after the jump and last minute of the day: ' + targets);
+    // a broken date in the URL is not sent
+    await page.goto(BASE + '/admin/audit?from=2026-13-45', {waitUntil: 'networkidle'});
+    await page.waitForSelector('.adm-audit tbody tr');
+    assert.doesNotMatch((await (await page.request.get(BASE + '/__last')).json()).audit, /time_from/);
   });
 
   await journey('audit drawer: opens by keyboard, keeps focus inside, Escape closes and returns focus', lang, async page => {
@@ -739,6 +776,19 @@ for (const lang of ['en', 'ar']) {
     assert.equal(await page.locator('main input, main select:not(.adm-filters select), main textarea').count(), 0, 'read only');
   });
 
+  await journey('security: broken numbers show a dash, never NaN and never 0', lang, async page => {
+    await signIn(page);
+    await page.request.get(BASE + '/__fail?name=security-bad-numbers');
+    await page.goto(BASE + '/admin/security', {waitUntil: 'networkidle'});
+    await page.waitForSelector('.adm-card .adm-dl');
+    const text = await page.locator('main').innerText();
+    assert.doesNotMatch(text, /NaN|undefined|null|Infinity|oops|five/, 'no raw bad value on the page');
+    const lock = await page.locator('.adm-card', {hasText: ar ? 'القفل' : 'Lockout'}).innerText();
+    assert.match(lock, /—/, 'a dash for the missing numbers');
+    assert.doesNotMatch(lock.replace(/[٠-٩]/g, d => '٠١٢٣٤٥٦٧٨٩'.indexOf(d)), /\b0\b/, 'never a made-up 0');
+    assert.match(await page.locator('.adm-card', {hasText: ar ? 'تغطية' : 'coverage'}).innerText(), /—\s*\/\s*—/);
+  });
+
   await journey('engines: five engines with last check; a broken one shows its error; a failed list shows an error, never empty', lang, async page => {
     await signIn(page);
     await page.request.get(BASE + '/__fail?name=engine-down');
@@ -747,6 +797,12 @@ for (const lang of ['en', 'ar']) {
     assert.equal(await page.locator('.adm-engines tbody tr').count(), 5);
     assert.equal(await page.locator('.adm-engines tr.adm-bad').count(), 1);
     assert.match(await page.locator('.adm-engines tr.adm-bad').innerText(), /SMTP timeout/);
+    // a switched-off engine has its own state: Disabled, not "Working" and not "Never"
+    const off = page.locator('.adm-engines tr[data-state="disabled"]');
+    assert.equal(await off.count(), 1);
+    const offText = await off.innerText();
+    assert.match(offText, ar ? /متوقف/ : /Disabled/);
+    assert.doesNotMatch(offText, ar ? /يعمل|أبدًا/ : /Working|Never/);
     await page.request.get(BASE + '/__fail?name=engines-error');
     await page.locator('.adm-head .adm-btn').click();
     await page.waitForSelector('.adm-notice.error');
