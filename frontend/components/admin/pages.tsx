@@ -1,8 +1,10 @@
 'use client';
 // The sections of the web admin. Each one reads the staff API (/api/v1/admin/*, see .usam-ops/plan/ADMIN_API_MAP.md) and
 // shows real states only: no fake data. Filters live in the URL (a history entry each), so Back works.
-import React,{useState} from 'react';
-import {Boundary,Empty,Forbidden,Notice,PageFrame,Pager,Part,Query,Skeleton,go,useApi,when,type Ctx} from './frame';
+import React,{useEffect,useState} from 'react';
+import {useAutoAnimate} from '@formkit/auto-animate/react';
+import {Boundary,Drawer,Empty,Forbidden,Notice,PageFrame,Pager,Part,Query,Skeleton,go,useApi,when,type Ctx} from './frame';
+import {reducedMotion} from './motion';
 import {quoteAr,roleAr,statusAr,statuses} from './labels';
 import LeadsTable,{safeOrdering,type Lead} from './LeadsTable';
 export {Overview} from './kpi';
@@ -135,19 +137,57 @@ function RoleMatrix({ctx}:{ctx:Ctx}){
 }
 
 // --- Audit ---------------------------------------------------------------------------------------------------------
-type Entry={id:number;time:string;actor_label:string;actor_role:string;action:string;action_label:string;target_type:string;target_id:string;result:string;reason:string};
+type Entry={id:number;time:string;actor_label:string;actor_role:string;action:string;action_label:string;target_type:string;target_id:string;result:string;reason:string;request_id?:string};
+// Owner only (audit:read). Filters in the URL (actor, action, result, date range, request id, request reference); the
+// free-text search stays in page state. With ?request=<reference> the page shows that request's timeline (ADM-15),
+// oldest first. A row opens a read-only detail drawer.
+const resultAr:Record<string,string>={success:'نجاح',denied:'مرفوض',failed:'فشل'};
+function DateBox({ctx,param,label}:{ctx:Ctx;param:string;label:string}){return <label className="adm-field">{label}<input type="date" value={ctx.search.get(param)||''} onChange={e=>ctx.setParams({[param]:e.target.value||null})}/></label>;}
 export function Audit({ctx}:{ctx:Ctx}){
  const {t,search}=ctx;const page=Math.max(1,Number(search.get('page'))||1);
- const url='/api/v1/admin/audit/?'+qs({search:search.get('q'),action:search.get('action'),result:search.get('result'),request:search.get('request'),actor:search.get('actor'),time_from:search.get('from'),time_to:search.get('to'),page:String(page)});
+ const [q,setQ]=useState('');
+ const [open,setOpen]=useState<Entry|null>(null);
+ const request=search.get('request')||'';
+ const from=search.get('from'),to=search.get('to');
+ const url='/api/v1/admin/audit/?'+qs({search:q,action:search.get('action'),result:search.get('result'),request,actor:search.get('actor'),request_id:search.get('request_id'),time_from:from?from+'T00:00:00':null,time_to:to?to+'T23:59:59':null,ordering:request?'time':null,page:String(page)});
  const [api,retry]=useApi<Page<Entry>>(ctx.authed,url,t);
- const label=(e:Entry)=>{const parts=e.action_label.split(' / ');return ctx.lang&&parts[1]?parts[1]:parts[0];};
- return <PageFrame ctx={ctx} title={t('Audit','التدقيق')} crumbs={[{label:'Flowly',href:'/admin'},{label:t('Audit','التدقيق')}]} actions={<button className="adm-btn" onClick={retry}>{t('Refresh','تحديث')}</button>}>
-  <Filters ctx={ctx}><SearchBox ctx={ctx} label={t('Search','بحث')}/><SearchBox ctx={ctx} param="request" label={t('Request reference','رقم الطلب')}/><SearchBox ctx={ctx} param="actor" label={t('Actor email','بريد المنفّذ')}/><Select ctx={ctx} label={t('Action','الإجراء')} param="action" options={auditActions.map(a=>[a,a])}/><Select ctx={ctx} label={t('Result','النتيجة')} param="result" options={[['success',t('Success','نجاح')],['denied',t('Denied','مرفوض')],['failed',t('Failed','فشل')]]}/></Filters>
-  <Query api={api} ctx={ctx} retry={retry} isEmpty={d=>d.results.length===0} empty={<Empty ctx={ctx} title={t('No audit entries match.','لا سجلات مطابقة.')}/>}>{d=><>
-   <table className="adm-table"><caption className="adm-sr">{t('Audit log','سجل التدقيق')}</caption><thead><tr><th scope="col">{t('Time','الوقت')}</th><th scope="col">{t('Actor','المنفّذ')}</th><th scope="col">{t('Action','الإجراء')}</th><th scope="col">{t('Target','الهدف')}</th><th scope="col">{t('Result','النتيجة')}</th></tr></thead>
-   <tbody>{d.results.map(e=><tr key={e.id}><th scope="row">{when(ctx,e.time)}</th><td><bdi dir="ltr">{e.actor_label||'—'}</bdi></td><td>{label(e)}</td><td><bdi dir="ltr">{e.target_type} {e.target_id}</bdi></td><td>{e.result}{e.reason&&<small>{e.reason}</small>}</td></tr>)}</tbody></table>
+ const [list,enableAnimation]=useAutoAnimate<HTMLElement>({duration:150});
+ useEffect(()=>{enableAnimation(!reducedMotion());},[enableAnimation]);
+ const label=(e:Entry)=>{const parts=(e.action_label||e.action).split(' / ');return ctx.lang&&parts[1]?parts[1]:parts[0];};
+ const res=(r:string)=>ctx.lang?resultAr[r]||r:r;
+ const rowBtn=(e:Entry,children:React.ReactNode)=><button type="button" className="adm-rowbtn" aria-haspopup="dialog" onClick={()=>setOpen(e)}>{children}</button>;
+ return <PageFrame ctx={ctx} title={request?t('Audit timeline','الخط الزمني للتدقيق'):t('Audit','التدقيق')} crumbs={[{label:'Flowly',href:'/admin'},{label:t('Audit','التدقيق')}]} actions={<button className="adm-btn" onClick={retry}>{t('Refresh','تحديث')}</button>}>
+  <Filters ctx={ctx}>
+   <SearchBox ctx={ctx} label={t('Search','بحث')} initial={q} onSearch={v=>{setQ(v);if(search.get('page'))ctx.setParams({page:null});}}/>
+   <SearchBox ctx={ctx} param="actor" label={t('Actor email','بريد المنفّذ')}/>
+   <Select ctx={ctx} label={t('Action','الإجراء')} param="action" options={auditActions.map(a=>[a,a])}/>
+   <Select ctx={ctx} label={t('Result','النتيجة')} param="result" options={[['success',res('success')],['denied',res('denied')],['failed',res('failed')]]}/>
+   <DateBox ctx={ctx} param="from" label={t('From','من')}/>
+   <DateBox ctx={ctx} param="to" label={t('To','إلى')}/>
+   <SearchBox ctx={ctx} param="request_id" label={t('Request id','معرّف الطلب')}/>
+   <SearchBox ctx={ctx} param="request" label={t('Request reference','رقم الطلب')}/>
+  </Filters>
+  {request&&<p className="adm-note">{t('Everything recorded for request ','كل ما سُجّل للطلب ')}<bdi dir="ltr">{request}</bdi>, {t('oldest first.','الأقدم أولًا.')} <a href={'/admin/leads?ref='+encodeURIComponent(request)} onClick={e=>go(e,ctx,'/admin/leads?ref='+encodeURIComponent(request))}>{t('Open the request','افتح الطلب')}</a></p>}
+  <Query api={api} ctx={ctx} retry={retry} isEmpty={d=>d.results.length===0} empty={<Empty ctx={ctx} title={t('No audit entries match.','لا سجلات مطابقة.')}>{t('Change or clear the filters.','غيّر عوامل التصفية أو أزلها.')}</Empty>}>{d=><>
+   {request
+    ?<ol className="adm-timeline" ref={list as React.Ref<HTMLOListElement>} aria-label={t('Timeline','الخط الزمني')}>{d.results.map(e=><li key={e.id}>{rowBtn(e,<><strong>{label(e)}</strong><small>{when(ctx,e.time)} · <bdi dir="ltr">{e.actor_label||'—'}</bdi> · {res(e.result)}</small></>)}</li>)}</ol>
+    :<table className="adm-table adm-audit"><caption className="adm-sr">{t('Audit log','سجل التدقيق')}</caption><thead><tr><th scope="col">{t('Time','الوقت')}</th><th scope="col">{t('Actor','المنفّذ')}</th><th scope="col">{t('Action','الإجراء')}</th><th scope="col">{t('Target','الهدف')}</th><th scope="col">{t('Result','النتيجة')}</th></tr></thead>
+     <tbody ref={list as React.Ref<HTMLTableSectionElement>}>{d.results.map(e=><tr key={e.id}><th scope="row">{rowBtn(e,when(ctx,e.time))}</th><td><bdi dir="ltr">{e.actor_label||'—'}</bdi></td><td>{label(e)}</td><td><bdi dir="ltr">{e.target_type} {e.target_id}</bdi></td><td className={e.result==='success'?'':'adm-err'}>{res(e.result)}{e.reason&&<small>{e.reason}</small>}</td></tr>)}</tbody></table>}
    <Pager ctx={ctx} page={d.page} pages={d.total_pages} count={d.count}/>
   </>}</Query>
+  {open&&<Drawer ctx={ctx} title={t('Audit entry','سجل تدقيق')+' #'+open.id} onClose={()=>setOpen(null)}>
+   <dl className="adm-dl">
+    <dt>{t('Time','الوقت')}</dt><dd>{when(ctx,open.time)}</dd>
+    <dt>{t('Actor','المنفّذ')}</dt><dd><bdi dir="ltr">{open.actor_label||'—'}</bdi>{open.actor_role&&<> · {ctx.lang?roleAr[open.actor_role]||open.actor_role:open.actor_role}</>}</dd>
+    <dt>{t('Action','الإجراء')}</dt><dd>{label(open)} <small><bdi dir="ltr">{open.action}</bdi></small></dd>
+    <dt>{t('Target','الهدف')}</dt><dd><bdi dir="ltr">{open.target_type} {open.target_id}</bdi></dd>
+    <dt>{t('Result','النتيجة')}</dt><dd>{res(open.result)}</dd>
+    <dt>{t('Reason','السبب')}</dt><dd>{open.reason||'—'}</dd>
+    <dt>{t('Request id','معرّف الطلب')}</dt><dd><bdi dir="ltr">{open.request_id||'—'}</bdi></dd>
+   </dl>
+   <p className="adm-note">{t('Read only. IP address, browser and before/after values are not shown here.','للقراءة فقط. لا تظهر هنا عناوين IP ولا المتصفح ولا القيم قبل/بعد.')}</p>
+   {open.target_type==='request'&&!request&&<p><a href={'/admin/audit?request='+encodeURIComponent(open.target_id)} onClick={e=>{setOpen(null);go(e,ctx,'/admin/audit?request='+encodeURIComponent(open.target_id));}}>{t('Timeline of this request','الخط الزمني لهذا الطلب')}</a></p>}
+  </Drawer>}
  </PageFrame>;
 }
 
@@ -159,11 +199,24 @@ export function Security({ctx}:{ctx:Ctx}){
  const yes=(b:boolean)=>b?t('On','مفعّل'):t('Off','غير مفعّل');
  return <PageFrame ctx={ctx} title={t('Security (two-step verification)','الأمان (التحقق بخطوتين)')} crumbs={[{label:'Flowly',href:'/admin'},{label:t('Security','الأمان')}]} actions={<><button className="adm-btn" onClick={retry}>{t('Refresh','تحديث')}</button><a className="adm-btn" href="/account/mfa/enroll/">{t('Set up two-step verification','فعّل التحقق بخطوتين')}</a></>}>
   <Query api={api} ctx={ctx} retry={retry}>{s=><div className="adm-grid">
-   <Card ctx={ctx} title={t('Rules','القواعد')} sec={s.rules}>{()=><><dl className="adm-dl"><dt>{t('Two-step required for the team','التحقق بخطوتين إلزامي')}</dt><dd>{yes(s.rules.require_staff_mfa)}</dd><dt>{t('Shared admin token allowed','رمز الإدارة المشترك مسموح')}</dt><dd>{yes(s.rules.shared_admin_token_allowed)}</dd><dt>{t('Sign-in lock after','قفل الدخول بعد')}</dt><dd>{num(s.rules.lockout_attempts)} {t('failed tries','محاولات فاشلة')}</dd></dl></>}</Card>
+   <Card ctx={ctx} title={t('Rules','القواعد')} sec={s.rules}>{()=><><dl className="adm-dl"><dt>{t('Two-step required for the team','التحقق بخطوتين إلزامي')}</dt><dd>{yes(s.rules.require_staff_mfa)}</dd><dt>{t('Shared admin token allowed','رمز الإدارة المشترك مسموح')}</dt><dd>{yes(s.rules.shared_admin_token_allowed)}</dd></dl></>}</Card>
+   <Card ctx={ctx} title={t('Lockout and sessions','القفل والجلسات')} sec={s.rules}>{()=><><dl className="adm-dl"><dt>{t('Sign-in lock after','قفل الدخول بعد')}</dt><dd>{num(s.rules.lockout_attempts)} {t('failed tries','محاولات فاشلة')}</dd><dt>{t('Lock lasts','مدة القفل')}</dt><dd>{num(Math.round(s.rules.lockout_seconds/60))} {t('minutes','دقيقة')}</dd><dt>{t('Locked in the last 24 hours','قفل خلال آخر ٢٤ ساعة')}</dt><dd>{s.last_24_hours.error?<span className="adm-fail">{t('Could not be loaded.','تعذّر التحميل.')}</span>:num(s.last_24_hours.sign_in_locks)}</dd><dt>{t('Session limit','حد الجلسة')}</dt><dd>{typeof s.rules.session_seconds==='number'?<>{num(Math.round((s.rules.session_seconds as number)/60))} {t('minutes, then sign in again','دقيقة ثم تسجيل دخول جديد')}</>:<span className="adm-note">{t('Not reported by the server yet.','لا يرسله الخادم بعد.')}</span>}</dd></dl></>}</Card>
    <Card ctx={ctx} title={t('Two-step coverage','تغطية التحقق بخطوتين')} sec={s.mfa}>{()=><><p className="adm-big">{num(s.mfa.enrolled)} / {num(s.mfa.team_total)}</p><p>{num(s.mfa.not_enrolled)} {t('not set up','لم يفعّلوه')} · <a href="/admin/team?mfa=false" onClick={e=>go(e,ctx,'/admin/team?mfa=false')}>{t('Show them','اعرضهم')}</a></p></>}</Card>
    <Card ctx={ctx} title={t('Last 24 hours','آخر ٢٤ ساعة')} sec={s.last_24_hours}>{()=><><dl className="adm-dl"><dt>{t('Failed sign-ins','دخول فاشل')}</dt><dd>{num(s.last_24_hours.failed_sign_ins)}</dd><dt>{t('Sign-in locks','قفل الدخول')}</dt><dd>{num(s.last_24_hours.sign_in_locks)}</dd><dt>{t('Access denied','رفض وصول')}</dt><dd>{num(s.last_24_hours.access_denied)}</dd><dt>{t('Two-step resets','إعادة تعيين التحقق')}</dt><dd>{num(s.last_24_hours.mfa_resets)}</dd></dl></>}</Card>
   </div>}</Query>
+  <MfaPeople ctx={ctx}/>
  </PageFrame>;
+}
+// Two-step status per team member, from the team route (the security route only has the totals).
+function MfaPeople({ctx}:{ctx:Ctx}){
+ const {t}=ctx;
+ const [api,retry]=useApi<Page<Member>>(ctx.authed,'/api/v1/admin/team/?page_size=100&ordering=mfa_enabled',t);
+ const [body,enableAnimation]=useAutoAnimate<HTMLTableSectionElement>({duration:150});
+ useEffect(()=>{enableAnimation(!reducedMotion());},[enableAnimation]);
+ return <section className="adm-card adm-mfa" aria-labelledby="adm-mfa-h"><h2 id="adm-mfa-h">{t('Two-step verification per person','التحقق بخطوتين لكل شخص')}</h2>
+  <Query api={api} ctx={ctx} retry={retry} isEmpty={d=>d.results.length===0}>{d=><table className="adm-table"><caption className="adm-sr">{t('Two-step verification per person','التحقق بخطوتين لكل شخص')}</caption><thead><tr><th scope="col">{t('Person','الشخص')}</th><th scope="col">{t('Role','الدور')}</th><th scope="col">{t('Two-step','خطوتان')}</th><th scope="col">{t('Status','الحالة')}</th></tr></thead>
+   <tbody ref={body}>{d.results.map(m=><tr key={m.uuid}><th scope="row"><strong>{m.full_name||'—'}</strong><small><bdi dir="ltr">{m.email}</bdi></small></th><td>{ctx.lang?roleAr[m.role]||m.role:m.role}</td><td className={m.mfa_enabled?'adm-yes':'adm-err'}>{m.mfa_enabled?t('On','مفعّل'):t('Off','غير مفعّل')}</td><td>{m.is_active?t('Active','نشط'):t('Inactive','غير نشط')}</td></tr>)}</tbody></table>}</Query>
+ </section>;
 }
 type SettingsData={error:boolean;settings:Sec2&{assistant_enabled:boolean;intake_enabled:boolean;booking_weekdays:number[];slot_times:string[];booking_horizon_days:number;blocked_days:{date:string;reason:string}[];mail:string;updated_at:string|null;updated_by:string|null}};
 export function SettingsPage({ctx}:{ctx:Ctx}){
@@ -171,16 +224,32 @@ export function SettingsPage({ctx}:{ctx:Ctx}){
  const on=(b:boolean)=>b?t('On','مفعّل'):t('Off','غير مفعّل');
  const days=ctx.lang?['الاثنين','الثلاثاء','الأربعاء','الخميس','الجمعة','السبت','الأحد']:['Mon','Tue','Wed','Thu','Fri','Sat','Sun'];
  return <PageFrame ctx={ctx} title={t('Settings','الإعدادات')} crumbs={[{label:'Flowly',href:'/admin'},{label:t('Settings','الإعدادات')}]} actions={<button className="adm-btn" onClick={retry}>{t('Refresh','تحديث')}</button>}>
-  <Notice kind="info" title={t('Read only here.','للقراءة فقط هنا.')}>{t('Change settings in the Django admin for now.','غيّر الإعدادات من لوحة Django حاليًا.')}</Notice>
-  <Query api={api} ctx={ctx} retry={retry}>{d=>{const s=d.settings;return <Card ctx={ctx} title={t('Booking and switches','الحجز والمفاتيح')} sec={s}>{()=><><dl className="adm-dl"><dt>{t('New requests','الطلبات الجديدة')}</dt><dd>{on(s.intake_enabled)}</dd><dt>{t('Assistant','المساعد')}</dt><dd>{on(s.assistant_enabled)}</dd><dt>{t('Booking days','أيام الحجز')}</dt><dd>{s.booking_weekdays.map(n=>days[n]).join(', ')}</dd><dt>{t('Time slots (Cairo)','المواعيد (القاهرة)')}</dt><dd><bdi dir="ltr">{s.slot_times.join(' · ')}</bdi></dd><dt>{t('How far ahead','كم يوم مقدّمًا')}</dt><dd>{num(s.booking_horizon_days)}</dd><dt>{t('Blocked days','أيام محجوبة')}</dt><dd>{s.blocked_days.length?s.blocked_days.map(b=>b.date).join(', '):t('None','لا يوجد')}</dd><dt>{t('Last changed','آخر تعديل')}</dt><dd>{when(ctx,s.updated_at)}{s.updated_by&&<> · <bdi dir="ltr">{s.updated_by}</bdi></>}</dd></dl></>}</Card>;}}</Query>
+  {/* shortcut: there is no settings write API yet (GET admin/settings/ only), so every role sees this read only; the
+      owner edit form with a confirm step comes with the settings-write task. */}
+  <Notice kind="info" title={t('Read only here.','للقراءة فقط هنا.')}>{ctx.role==='owner'?t('As the owner, change settings in the Django admin (Site settings) for now. This page has no save yet.','بصفتك المالك، غيّر الإعدادات من لوحة Django (إعدادات الموقع) حاليًا. لا يوجد حفظ في هذه الصفحة بعد.'):t('Only the owner can change settings.','المالك فقط يمكنه تغيير الإعدادات.')}</Notice>
+  <Query api={api} ctx={ctx} retry={retry}>{d=>{const s=d.settings;return <Card ctx={ctx} title={t('Booking and switches','الحجز والمفاتيح')} sec={s}>{()=><><dl className="adm-dl"><dt>{t('New requests','الطلبات الجديدة')}</dt><dd>{on(s.intake_enabled)}</dd><dt>{t('Assistant','المساعد')}</dt><dd>{on(s.assistant_enabled)}</dd><dt>{t('Booking days','أيام الحجز')}</dt><dd>{s.booking_weekdays.map(n=>days[n]).join(', ')}</dd><dt>{t('Time slots (Cairo)','المواعيد (القاهرة)')}</dt><dd><bdi dir="ltr">{s.slot_times.join(' · ')}</bdi></dd><dt>{t('How far ahead','كم يوم مقدّمًا')}</dt><dd>{num(s.booking_horizon_days)}</dd><dt>{t('Blocked days','أيام محجوبة')}</dt><dd>{s.blocked_days.length?<ul className="adm-plain">{s.blocked_days.map(b=><li key={b.date}><bdi dir="ltr">{b.date}</bdi>{b.reason&&<> · {b.reason}</>}</li>)}</ul>:t('None','لا يوجد')}</dd><dt>{t('Email sending','إرسال البريد')}</dt><dd><bdi dir="ltr">{s.mail}</bdi></dd><dt>{t('Last changed','آخر تعديل')}</dt><dd>{when(ctx,s.updated_at)}{s.updated_by&&<> · <bdi dir="ltr">{s.updated_by}</bdi></>}</dd></dl></>}</Card>;}}</Query>
  </PageFrame>;
 }
 type Engines={error:boolean;engines:{name:string;description:string;version:string;enabled:boolean;health:{last_ok_at:string|null;last_error:string|null}}[]|null;message?:string};
 export function EnginesPage({ctx}:{ctx:Ctx}){
  const {t}=ctx;const [api,retry]=useApi<Engines>(ctx.authed,'/api/v1/admin/engines/',t);
  return <PageFrame ctx={ctx} title={t('Engines','المحرّكات')} crumbs={[{label:'Flowly',href:'/admin'},{label:t('Engines','المحرّكات')}]} actions={<button className="adm-btn" onClick={retry}>{t('Refresh','تحديث')}</button>}>
-  <Query api={api} ctx={ctx} retry={retry} isEmpty={d=>d.error||!d.engines}>{d=><table className="adm-table"><caption className="adm-sr">{t('Engines','المحرّكات')}</caption><thead><tr><th scope="col">{t('Module','الوحدة')}</th><th scope="col">{t('Switched','التشغيل')}</th><th scope="col">{t('Health','الحالة')}</th></tr></thead><tbody>{d.engines?.map(e=><tr key={e.name}><th scope="row"><strong>{e.description}</strong><small><bdi dir="ltr">{e.name}</bdi></small></th><td>{e.enabled?t('On','مفعّل'):t('Off','متوقف')}</td><td>{e.health.last_error?<span className="adm-fail">{t('Problem','مشكلة')}: {e.health.last_error}</span>:t('Working','يعمل')}</td></tr>)}</tbody></table>}</Query>
+  <Query api={api} ctx={ctx} retry={retry} isEmpty={d=>!d.error&&!!d.engines&&d.engines.length===0} empty={<Empty ctx={ctx} title={t('No engines are registered.','لا توجد محرّكات مسجّلة.')}/>}>{d=>d.error||!d.engines
+   ?<Notice kind="error" title={t('The engine list could not be loaded.','تعذّر تحميل قائمة المحرّكات.')} action={<button className="adm-btn" onClick={retry}>{t('Retry','إعادة المحاولة')}</button>}>{d.message}{api.requestId&&<> {t('Request id','معرّف الطلب')}: <bdi dir="ltr">{api.requestId}</bdi></>}</Notice>
+   :<EngineTable ctx={ctx} engines={d.engines}/>}</Query>
  </PageFrame>;
+}
+type Engine=NonNullable<Engines['engines']>[number];
+function EngineTable({ctx,engines}:{ctx:Ctx;engines:Engine[]}){
+ const {t}=ctx;
+ const [body,enableAnimation]=useAutoAnimate<HTMLTableSectionElement>({duration:150});
+ useEffect(()=>{enableAnimation(!reducedMotion());},[enableAnimation]);
+ const broken=engines.filter(e=>e.health.last_error).length;
+ return <>
+  {broken>0&&<Notice kind="warn" title={t(broken+' engine(s) report a problem.','محرّكات تبلغ عن مشكلة: '+ctx.num(broken))}/>}
+  <table className="adm-table adm-engines"><caption className="adm-sr">{t('Engines','المحرّكات')}</caption><thead><tr><th scope="col">{t('Module','الوحدة')}</th><th scope="col">{t('Version','الإصدار')}</th><th scope="col">{t('Switched','التشغيل')}</th><th scope="col">{t('Last check','آخر فحص')}</th><th scope="col">{t('Health','الحالة')}</th></tr></thead>
+   <tbody ref={body}>{engines.map(e=><tr key={e.name} className={e.health.last_error?'adm-bad':''}><th scope="row"><strong>{e.description}</strong><small><bdi dir="ltr">{e.name}</bdi></small></th><td><bdi dir="ltr">{e.version||'—'}</bdi></td><td>{e.enabled?t('On','مفعّل'):t('Off','متوقف')}</td><td>{e.health.last_ok_at?when(ctx,e.health.last_ok_at):<span className="adm-err">{t('Never','أبدًا')}</span>}</td><td>{e.health.last_error?<span className="adm-err" role="status">{t('Problem','مشكلة')}: <bdi dir="ltr">{e.health.last_error}</bdi></span>:<span className="adm-yes">{t('Working','يعمل')}</span>}</td></tr>)}</tbody></table>
+ </>;
 }
 export function AiPage({ctx}:{ctx:Ctx}){
  const {t}=ctx;

@@ -1,7 +1,8 @@
 'use client';
 // One page frame for every admin section: title, breadcrumbs, actions, and the states every screen needs
 // (loading skeleton, empty, error with retry and request id, forbidden, stale). A failed query never shows 0 (ADM-06).
-import React,{useCallback,useEffect,useRef,useState} from 'react';
+import React,{useCallback,useEffect,useId,useRef,useState} from 'react';
+import {createPortal} from 'react-dom';
 import type {Authed} from './session';
 
 export type Api<T>={state:'loading'|'ok'|'error'|'forbidden';data?:T;message?:string;requestId?:string;fetchedAt?:number;refreshFailed?:boolean;status?:number};
@@ -93,6 +94,42 @@ export function PageFrame({ctx,title,crumbs,actions,children}:{ctx:Ctx;title:str
   <header className="adm-head"><h1>{title}</h1>{actions&&<div className="adm-actions">{actions}</div>}</header>
   {children}
  </div>;
+}
+
+/** A side drawer (modal dialog) drawn in a portal. Focus moves into it on open and is kept inside (Tab and Shift+Tab
+ *  wrap); Escape, the close button or a click on the backdrop closes it and focus returns to what opened it. It slides
+ *  in from the end side with the kit drawer curve; under reduced motion the tokens are ~0 and the CSS turns it off. */
+export function Drawer({ctx,title,onClose,children}:{ctx:Ctx;title:string;onClose:()=>void;children:React.ReactNode}){
+ const box=useRef<HTMLDivElement>(null),opener=useRef<HTMLElement|null>(null);
+ const titleId=useId();
+ useEffect(()=>{
+  opener.current=document.activeElement as HTMLElement|null;
+  box.current?.querySelector<HTMLElement>('button,[href],input,select,textarea,[tabindex]:not([tabindex="-1"])')?.focus();
+  const prev=document.body.style.overflow;document.body.style.overflow='hidden';
+  return()=>{document.body.style.overflow=prev;opener.current?.focus?.();};
+ },[]);
+ const closeRef=useRef(onClose);useEffect(()=>{closeRef.current=onClose;});
+ // The key handler is attached to the dialog node (not as a JSX prop, which jsx-a11y flags on role=dialog).
+ useEffect(()=>{
+  const el=box.current;if(!el)return;
+  const onKey=(e:KeyboardEvent)=>{
+   if(e.key==='Escape'){e.preventDefault();e.stopPropagation();closeRef.current();return;}
+   if(e.key!=='Tab')return;
+   const els=Array.from(el.querySelectorAll<HTMLElement>('button,[href],input,select,textarea,[tabindex]:not([tabindex="-1"])')).filter(x=>!x.hasAttribute('disabled'));
+   if(!els.length)return;
+   const first=els[0],last=els[els.length-1];
+   if(e.shiftKey&&document.activeElement===first){e.preventDefault();last.focus();}
+   else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first.focus();}
+  };
+  el.addEventListener('keydown',onKey);return()=>el.removeEventListener('keydown',onKey);
+ },[]);
+ return createPortal(<div className="adm-drawer-wrap">
+  <div className="adm-drawer-backdrop" aria-hidden="true" onClick={onClose}/>
+  <div ref={box} className="adm-drawer" role="dialog" aria-modal="true" aria-labelledby={titleId} tabIndex={-1}>
+   <div className="adm-drawer-head"><h2 id={titleId}>{title}</h2><button type="button" className="adm-btn" onClick={onClose}>{ctx.t('Close','إغلاق')}</button></div>
+   {children}
+  </div>
+ </div>,document.body);
 }
 
 /** Plain left-click on a link goes through the client router (a history entry); anything else behaves as a normal link. */

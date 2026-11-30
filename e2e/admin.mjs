@@ -24,11 +24,15 @@ assert(fs.existsSync(path.join(dist, 'index.html')), 'Build first: ' + dist);
 // ---- fake staff API ------------------------------------------------------------------------------------------------
 const USERS = {'owner@example.test': 'owner', 'staff@example.test': 'staff', 'viewer@example.test': 'viewer'};
 const fail = new Set();
-let lastLeads = '';
+let lastLeads = '', lastAudit = '';
 const STATUSES = ['pending_review', 'in_review', 'confirmed'];
 const LEADS = Array.from({length: 25}, (_, i) => ({reference: `FLW-20261104-${(i + 1).toString(16).toUpperCase().padStart(8, '0')}`,
   name: `Person ${i + 1}`, organization: `Org ${i + 1}`, email: `p${i + 1}@example.test`, status: STATUSES[i % 3], created_at: new Date(Date.UTC(2026, 10, 1 + (i % 20), 9, 0)).toISOString(),
   quote_status: 'none', source: 'direct', next_follow_up: null, first_reply_at: null}));
+const ACTIONS = ['request.status_change', 'auth.login', 'auth.login_failed', 'settings.change'];
+const AUDIT = Array.from({length: 24}, (_, i) => ({id: i + 1, time: new Date(Date.UTC(2026, 10, 1 + i, 8, 0)).toISOString(), actor_label: i % 2 ? 'staff@example.test' : 'owner@example.test', actor_role: i % 2 ? 'staff' : 'owner',
+  action: ACTIONS[i % 4], action_label: ['Request status changed / تغيير حالة الطلب', 'Signed in / تسجيل دخول', 'Sign-in failed / فشل الدخول', 'Settings changed / تغيير الإعدادات'][i % 4],
+  target_type: i % 4 === 0 ? 'request' : 'user', target_id: i % 4 === 0 ? LEADS[i].reference : 'u' + (i % 3), result: i % 4 === 2 ? 'failed' : 'success', reason: i % 4 === 2 ? 'bad password' : '', request_id: 'req-audit-' + (i + 1)}));
 const ok = (data, extra = {}) => ({status: 200, body: {success: true, data, message: '', errors: null}, ...extra});
 const section = (extra) => ({error: false, definition: 'Definition text.', period: 'all time', as_of: new Date().toISOString(), ...extra});
 function api(req, url, role) {
@@ -48,13 +52,21 @@ function api(req, url, role) {
   let m = p.match(/^\/api\/v1\/admin\/requests\/(FLW-[A-Z0-9-]+)\/$/);
   if (m) { const r = LEADS.find(x => x.reference === m[1]); return r ? ok({...r, kind: 'discovery', audience: 'business', details: {requirements: 'Connect inventory.'}, internal_note: '', assigned_to: null, appointment: null, events: [{event_type: 'submitted', status: 'pending_review', actor: null, created_at: r.created_at}]}) : {status: 404, body: {success: false, data: null, message: 'Not found.', errors: null}}; }
   if (p === '/api/v1/admin/team/') return guard('team') || ok({count: 3, page: 1, total_pages: 1, results: Object.entries(USERS).map(([email, r], i) => ({uuid: 'u' + i, email, full_name: 'Name ' + i, role: r, status: 'active', is_active: true, last_login: null, mfa_enabled: r !== 'viewer'}))});
-  if (p === '/api/v1/admin/audit/') { const ref = q.get('request'); const rows = [1, 2, 3].map(i => ({id: i, time: new Date().toISOString(), actor_label: 'staff@example.test', actor_role: 'staff', action: 'request.status_change', action_label: 'Request status changed / تغيير حالة الطلب', target_type: 'request', target_id: ref || LEADS[i].reference, result: 'success', reason: ''})); return guard('audit') || ok({count: 3, page: 1, total_pages: 1, results: rows}); }
+  if (p === '/api/v1/admin/audit/') {
+    const ref = q.get('request');
+    let rows = AUDIT.map(r => ref ? {...r, target_type: 'request', target_id: ref} : r)
+      .filter(r => (!q.get('action') || r.action === q.get('action')) && (!q.get('result') || r.result === q.get('result')) && (!q.get('actor') || r.actor_label.includes(q.get('actor'))) && (!q.get('request_id') || r.request_id === q.get('request_id')) && (!q.get('search') || JSON.stringify(r).toLowerCase().includes(q.get('search').toLowerCase())));
+    rows = [...rows].sort((a, b) => q.get('ordering') === 'time' ? a.time.localeCompare(b.time) : b.time.localeCompare(a.time));
+    const page = Number(q.get('page') || 1), size = 20;
+    return guard('audit') || ok({count: rows.length, page, total_pages: Math.max(1, Math.ceil(rows.length / size)), results: rows.slice((page - 1) * size, page * size)});
+  }
   if (p === '/api/v1/admin/security/') return guard('security') || ok({error: false, rules: section({require_staff_mfa: false, shared_admin_token_allowed: false, lockout_attempts: 5, lockout_seconds: 900}), mfa: section({team_total: 2, enrolled: 1, not_enrolled: 1}), last_24_hours: section({failed_sign_ins: 2, sign_in_locks: 0, access_denied: 1, mfa_resets: 0})});
   if (p === '/api/v1/admin/settings/' && fail.has('settings-error')) return ok({error: true, settings: {error: true, message: 'x'}});
   if (p === '/api/v1/admin/settings/' && fail.has('settings-partial')) return ok({error: false, settings: section({assistant_enabled: true})});
   if (p === '/api/v1/admin/settings/' && fail.has('settings-missing')) return ok({error: false});
   if (p === '/api/v1/admin/settings/') return guard('settings') || ok({error: false, settings: section({assistant_enabled: true, intake_enabled: true, booking_weekdays: [0, 1, 2, 3, 6], slot_times: ['10:00', '11:00'], booking_horizon_days: 90, blocked_days: [], mail: 'console', updated_at: null, updated_by: null})});
-  if (p === '/api/v1/admin/engines/') return guard('engines') || ok({error: false, generated_at: new Date().toISOString(), engines: [{name: 'intake', description: 'Request intake', version: '1', enabled: true, health: {last_ok_at: new Date().toISOString(), last_error: null}, subscribed_events: []}]});
+  if (p === '/api/v1/admin/engines/' && fail.has('engines-error')) return ok({error: true, engines: null, message: 'Engine registry failed.'});
+  if (p === '/api/v1/admin/engines/') return guard('engines') || ok({error: false, generated_at: new Date().toISOString(), engines: ['intake', 'booking', 'assistant', 'mail', 'pipeline'].map((name, i) => ({name, description: 'Engine ' + name, version: '1.' + i, enabled: i !== 2, health: fail.has('engine-down') && name === 'mail' ? {last_ok_at: null, last_error: 'SMTP timeout'} : {last_ok_at: new Date().toISOString(), last_error: null}, subscribed_events: []}))});
   if (p === '/api/v1/admin/stats/') return ok({total: 25});
   if (p === '/api/admin/requests') return {status: 200, body: {requests: LEADS.map(r => ({...r, details: '{}', kind: 'discovery', audience: 'business', internal_note: '', date: null, time: null}))}};
   return null;
@@ -65,8 +77,9 @@ const server = http.createServer(async (req, res) => {
   const cookie = /sid=(\w+)/.exec(req.headers.cookie || '')?.[1] || '';
   const send = (status, body, headers = {}) => { res.writeHead(status, {'Content-Type': 'application/json', 'X-Request-ID': 'req-' + Math.random().toString(16).slice(2, 10), ...headers}); res.end(JSON.stringify(body)); };
   if (url.pathname === '/__fail') { url.searchParams.get('clear') ? fail.clear() : fail.add(url.searchParams.get('name')); return send(200, {fail: [...fail]}); }
-  if (url.pathname === '/__last') return send(200, {leads: lastLeads});
+  if (url.pathname === '/__last') return send(200, {leads: lastLeads, audit: lastAudit});
   if (url.pathname === '/api/v1/admin/leads/') lastLeads = url.search;
+  if (url.pathname === '/api/v1/admin/audit/') lastAudit = url.search;
   if (url.pathname === '/api/health') return send(200, {sharedAdminToken: false});
   if (url.pathname === '/api/v1/auth/login/') {
     let raw = ''; for await (const c of req) raw += c; const b = JSON.parse(raw || '{}');
@@ -123,6 +136,7 @@ async function signIn(page, who = 'owner@example.test') {
   await page.waitForSelector('.adm-side');
 }
 const navLinks = page => page.locator('.adm-side nav a');
+async function until(check, what, ms = 5000) { const end = Date.now() + ms; while (Date.now() < end) { if (await check()) return; await new Promise(r => setTimeout(r, 100)); } throw new Error('Timed out: ' + what); }
 
 for (const lang of ['en', 'ar']) {
   const ar = lang === 'ar';
@@ -630,6 +644,150 @@ for (const lang of ['en', 'ar']) {
       assert.deepEqual([has('/admin'), has('/admin/leads'), has('/admin/settings'), has('/admin/engines'), has('/admin/team'), has('/admin/audit'), has('/admin/security')].map(Number), [want[0], want[1], want[2], want[4], want[5], want[6], want[7]], who + ' sidebar equals the matrix');
     }
   });
+
+  // ---- FLW-ADM-04: audit, security, settings, engines -----------------------------------------------------------------
+  await journey('audit and security: owner sees both; staff and viewer get no link and no data', lang, async page => {
+    await signIn(page);
+    let hrefs = await navLinks(page).evaluateAll(as => as.map(a => a.getAttribute('href')));
+    assert(hrefs.includes('/admin/audit') && hrefs.includes('/admin/security'), 'owner has both links');
+    for (const who of ['staff@example.test', 'viewer@example.test']) {
+      await page.locator('.adm-user > button').click();
+      await page.locator('[role="menuitem"]').click();
+      await signIn(page, who);
+      hrefs = await navLinks(page).evaluateAll(as => as.map(a => a.getAttribute('href')));
+      assert(!hrefs.includes('/admin/audit') && !hrefs.includes('/admin/security'), who + ' has neither link');
+      for (const p of ['/admin/audit', '/admin/security']) {
+        await page.goto(BASE + p, {waitUntil: 'networkidle'});
+        await page.waitForSelector('.adm-notice');
+        assert.equal(await page.locator('.adm-audit, .adm-timeline, .adm-mfa, .adm-card').count(), 0, who + ': no data at ' + p);
+      }
+    }
+  });
+
+  await journey('audit: filters live in the URL and Back undoes each; free text never goes in the URL', lang, async page => {
+    await signIn(page);
+    await page.goto(BASE + '/admin/audit', {waitUntil: 'networkidle'});
+    await page.waitForSelector('.adm-audit tbody tr');
+    assert.equal(await page.locator('.adm-audit tbody tr').count(), 20, 'first page of 24');
+    await page.locator('.adm-filters select').first().selectOption('auth.login_failed');
+    await page.waitForFunction(() => location.search === '?action=auth.login_failed');
+    await page.waitForFunction(() => document.querySelectorAll('.adm-audit tbody tr').length === 6, null, {timeout: 5000});
+    await page.locator('.adm-filters input[type="date"]').first().fill('2026-11-05');
+    await page.waitForFunction(() => location.search.includes('from=2026-11-05'));
+    const lastAuditMatches = async re => { await until(async () => re.test((await (await page.request.get(BASE + '/__last')).json()).audit), 'audit request matches ' + re); };
+    await lastAuditMatches(/time_from=2026-11-05T00/); // the date range reaches the server
+    const search = page.locator('.adm-filters input[type="search"]').first();
+    await search.fill('bad password');
+    await page.keyboard.press('Enter');
+    await lastAuditMatches(/search=bad/); // the free text reaches the server ...
+    assert.doesNotMatch(here_(page), /bad|search|q=/, '... but it is not in the URL: ' + here_(page));
+    await page.goBack(); await page.waitForFunction(() => location.search === '?action=auth.login_failed');
+    await page.goBack(); await page.waitForFunction(() => location.search === '');
+    await page.waitForFunction(() => document.querySelectorAll('.adm-audit tbody tr').length >= 6);
+    // request id filter
+    const reqBox = page.locator('.adm-filters label', {hasText: ar ? 'معرّف الطلب' : 'Request id'}).locator('input');
+    await reqBox.fill('req-audit-3'); await reqBox.press('Enter');
+    await page.waitForFunction(() => location.search === '?request_id=req-audit-3');
+    await page.waitForFunction(() => document.querySelectorAll('.adm-audit tbody tr').length === 1, null, {timeout: 5000});
+  });
+
+  await journey('audit drawer: opens by keyboard, keeps focus inside, Escape closes and returns focus', lang, async page => {
+    await signIn(page);
+    await page.goto(BASE + '/admin/audit', {waitUntil: 'networkidle'});
+    await page.waitForSelector('.adm-audit tbody tr');
+    const opener = page.locator('.adm-audit .adm-rowbtn').nth(1);
+    await opener.focus();
+    await page.keyboard.press('Enter');
+    const dlg = page.locator('[role="dialog"][aria-modal="true"]');
+    await dlg.waitFor();
+    assert.match(await dlg.innerText(), /req-audit-/, 'drawer shows the request id');
+    assert.equal(await page.evaluate(() => !!document.activeElement?.closest('[role="dialog"]')), true, 'focus moved into the drawer');
+    for (let i = 0; i < 6; i++) { await page.keyboard.press('Tab'); assert.equal(await page.evaluate(() => !!document.activeElement?.closest('[role="dialog"]')), true, 'Tab stays inside (' + i + ')'); }
+    await page.keyboard.press('Shift+Tab');
+    assert.equal(await page.evaluate(() => !!document.activeElement?.closest('[role="dialog"]')), true, 'Shift+Tab stays inside');
+    await page.keyboard.press('Escape');
+    assert.equal(await dlg.count(), 0, 'Escape closes');
+    assert.equal(await page.evaluate(() => document.activeElement?.classList.contains('adm-rowbtn')), true, 'focus is back on the row');
+    // the drawer is mirrored: it sits on the end side
+    await opener.click(); await dlg.waitFor();
+    const box = await page.locator('.adm-drawer').boundingBox(), vw = page.viewportSize().width;
+    if (ar) assert(box.x < 5, 'Arabic: drawer on the left (end side): ' + box.x); else assert(box.x + box.width > vw - 5, 'English: drawer on the right: ' + box.x);
+    await page.locator('.adm-drawer-head .adm-btn').click();
+    assert.equal(await dlg.count(), 0, 'Close button closes');
+  });
+
+  await journey('audit timeline of one request is reachable from the lead detail (ADM-15)', lang, async page => {
+    await signIn(page);
+    await page.goto(BASE + '/admin/leads?ref=' + LEADS[0].reference, {waitUntil: 'networkidle'});
+    await page.locator('.adm-detail a[href^="/admin/audit?request="]').click();
+    await page.waitForFunction(r => location.pathname === '/admin/audit' && location.search === '?request=' + r, LEADS[0].reference);
+    await page.waitForSelector('.adm-timeline li');
+    assert.equal(await page.locator('.adm-timeline li').count(), 20);
+    const last = await (await page.request.get(BASE + '/__last')).json();
+    assert.match(last.audit, /ordering=time/, 'oldest first');
+    await page.goBack(); await page.waitForSelector('.adm-detail h2');
+  });
+
+  await journey('security: two-step per person, lockout and session limit, enrol link', lang, async page => {
+    await signIn(page);
+    await page.goto(BASE + '/admin/security', {waitUntil: 'networkidle'});
+    await page.waitForSelector('.adm-mfa tbody tr');
+    assert.equal(await page.locator('.adm-mfa tbody tr').count(), 3);
+    assert.equal(await page.locator('.adm-mfa tbody td.adm-err').count(), 1, 'one person without two-step');
+    assert.match(await page.locator('.adm-card', {hasText: ar ? 'القفل' : 'Lockout'}).innerText(), ar ? /(15|١٥)/ : /15 minutes/);
+    assert.equal(await page.locator('a[href="/account/mfa/enroll/"]').count() >= 1, true, 'link to the existing enrol flow');
+    assert.equal(await page.locator('main input, main select:not(.adm-filters select), main textarea').count(), 0, 'read only');
+  });
+
+  await journey('engines: five engines with last check; a broken one shows its error; a failed list shows an error, never empty', lang, async page => {
+    await signIn(page);
+    await page.request.get(BASE + '/__fail?name=engine-down');
+    await page.goto(BASE + '/admin/engines', {waitUntil: 'networkidle'});
+    await page.waitForSelector('.adm-engines tbody tr');
+    assert.equal(await page.locator('.adm-engines tbody tr').count(), 5);
+    assert.equal(await page.locator('.adm-engines tr.adm-bad').count(), 1);
+    assert.match(await page.locator('.adm-engines tr.adm-bad').innerText(), /SMTP timeout/);
+    await page.request.get(BASE + '/__fail?name=engines-error');
+    await page.locator('.adm-head .adm-btn').click();
+    await page.waitForSelector('.adm-notice.error');
+    assert.match(await page.locator('.adm-notice.error').innerText(), /req-[0-9a-f]+/, 'request id');
+    assert.equal(await page.locator('.adm-engines').count(), 0);
+    assert.equal(await page.locator('.adm-empty').count(), 0, 'an error is not shown as empty');
+  });
+
+  await journey('settings: read only for every role, no save; the owner is told where to change them', lang, async page => {
+    for (const who of ['owner@example.test', 'staff@example.test', 'viewer@example.test']) {
+      await signIn(page, who);
+      await page.goto(BASE + '/admin/settings', {waitUntil: 'networkidle'});
+      await page.waitForSelector('.adm-card .adm-dl');
+      assert.equal(await page.locator('main input, main select, main textarea, main button[type="submit"]').count(), 0, who + ': nothing to edit');
+      const note = await page.locator('.adm-notice.info').innerText();
+      if (who.startsWith('owner')) assert.match(note, /Django/); else assert.doesNotMatch(note, /Django/);
+      await page.locator('.adm-user > button').click();
+      await page.locator('[role="menuitem"]').click();
+    }
+  });
+
+  await journey('drawer and page fade use the kit tokens when motion is allowed (control)', lang, async page => {
+    await signIn(page);
+    await page.goto(BASE + '/admin/audit', {waitUntil: 'networkidle'});
+    await page.waitForSelector('.adm-audit .adm-rowbtn');
+    assert.equal(await page.locator('#adm-main').evaluate(el => getComputedStyle(el).animationDuration), '0.15s', 'admin page fade token');
+    await page.locator('.adm-audit .adm-rowbtn').first().click();
+    const d = await page.locator('.adm-drawer').evaluate(el => [getComputedStyle(el).animationName, getComputedStyle(el).animationTimingFunction]);
+    assert.match(d[0], /adm-slide/);
+    assert.equal(d[1], 'cubic-bezier(0.32, 0.72, 0, 1)', 'drawer curve token');
+  }, {width: 1366, height: 900}, {reducedMotion: 'no-preference'});
+
+  await journey('drawer and page fade are off under reduced motion', lang, async page => {
+    await signIn(page);
+    await page.goto(BASE + '/admin/audit', {waitUntil: 'networkidle'});
+    await page.waitForSelector('.adm-audit .adm-rowbtn');
+    assert.equal(await page.locator('#adm-main').evaluate(el => getComputedStyle(el).animationName), 'none');
+    await page.locator('.adm-audit .adm-rowbtn').first().click();
+    assert.equal(await page.locator('.adm-drawer').evaluate(el => getComputedStyle(el).animationName), 'none');
+    assert.equal(await page.locator('.adm-drawer-backdrop').evaluate(el => getComputedStyle(el).animationName), 'none');
+  }, {width: 1366, height: 900}, {reducedMotion: 'reduce'});
 
   await journey('end session returns to sign-in', lang, async page => {
     await signIn(page);
