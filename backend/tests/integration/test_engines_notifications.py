@@ -209,8 +209,12 @@ def test_one_status_change_sends_what_it_sent_before(payload, settings, mailoutb
 def test_permissions_engine_reports_roles_and_permission_counts_and_changes_nothing():
     engine = EngineRegistry.get("permissions")
     before = {role: set(perms) for role, perms in ROLE_PERMISSIONS.items()}
-    assert engine.summary() == {"all": len(STAFF_READ_PERMISSIONS), "roles": {"owner": 7, "staff": 5, "viewer": 5}}
-    assert "7 permissions" in engine.description and "viewer 5" in engine.description
+    # Counts come from the table itself, so adding a permission (like leads:export) never breaks this test.
+    counts = {role: len(perms) for role, perms in ROLE_PERMISSIONS.items()}
+    assert set(counts) == {"owner", "staff", "viewer"}
+    assert engine.summary() == {"all": len(STAFF_READ_PERMISSIONS), "roles": counts}
+    assert f"{len(STAFF_READ_PERMISSIONS)} permissions" in engine.description
+    assert f"viewer {counts['viewer']}" in engine.description
     assert engine.health()["last_error"] is None
     assert {role: set(perms) for role, perms in ROLE_PERMISSIONS.items()} == before  # read only
 
@@ -235,4 +239,4 @@ def test_the_engines_route_lists_five_engines_with_notifications_and_permissions
     assert rows["notifications"]["subscribed_events"] == ["request.created", "request.status_changed"]
     assert rows["permissions"]["subscribed_events"] == []
     assert all(r["health"]["last_error"] is None and r["health"]["last_ok_at"] for r in rows.values())
-    assert "viewer 5" in rows["permissions"]["description"]
+    assert f"viewer {len(ROLE_PERMISSIONS['viewer'])}" in rows["permissions"]["description"]
