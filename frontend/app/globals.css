@@ -78,3 +78,16 @@ html[dir=rtl] body{font-family:'Readex Pro','Inter Tight',Arial,sans-serif;line-
 }
 
 .team-auth-group{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:20px;margin-block:24px}.team-auth-group .team-auth{margin:0}.team-auth strong{display:block;margin-bottom:8px}.team-notice{color:var(--teal,#0e7a5f);font-weight:600;margin-block:12px}.team-history{list-style:none;padding:0;margin:8px 0 0;font-size:13px}.team-history li{padding:5px 0;border-bottom:1px dashed rgba(127,127,127,.35)}
+/* FLW-FUX-02: intake wizard error summary, field messages, step text */
+.sr-only{position:absolute;inline-size:1px;block-size:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.error-summary{margin:14px 0 18px;padding:16px 18px;background:#f9ded6;border:2px solid #8b2912;border-radius:8px;color:#8b2912}
+.error-summary:focus{outline:3px solid var(--ink);outline-offset:2px}
+.error-summary h2{font-size:15px;margin:0 0 8px;color:#8b2912}
+.error-summary ul{margin:0;padding-inline-start:18px}
+.error-summary a{color:#8b2912;text-decoration:underline;font-size:12px}
+.field-error{display:block;color:#8b2912;font-size:11px;font-weight:600;margin-top:6px}
+[aria-invalid=true]{border-color:#8b2912!important;box-shadow:0 0 0 1px #8b2912}
+.wizard-counter{font-size:11px;letter-spacing:.02em}
+.wizard-reset{margin-top:14px;font-size:11px;background:none;border:0;padding:0;cursor:pointer;color:var(--muted);text-decoration:underline}
+:root[data-theme=dark] .error-summary,:root[data-theme=dark] .error-summary h2,:root[data-theme=dark] .error-summary a{color:#8b2912}
+:root[data-theme=dark] .field-error{color:#ff9f86}
