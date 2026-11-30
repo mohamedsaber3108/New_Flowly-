@@ -125,15 +125,16 @@ def _system_prompt(language: str) -> str:
     )
 
 
-# (?<!\S): a match can only start where a word starts. The leftmost match always started there anyway, but without it
-# every position inside one long word was tried again (quadratic time on a long input without "@").
-_EMAIL_RE = re.compile(r"(?<!\S)[^@\s]+@[^@\s]+\.[^@\s]+")
+# (?<![^\s@]): a match can only start where a word starts or right after an "@". Without it every position inside one
+# long word was tried again (quadratic time on a long input without "@"). The "@" start keeps "a@b@c.com" masked
+# ("a@[email]"): each "@"-free piece is still scanned at most twice, so matching stays linear.
+_EMAIL_RE = re.compile(r"(?<![^\s@])[^@\s]+@[^@\s]+\.[^@\s]+")
 # A run of digits with the separators people put in phone numbers (space, dot, dash, slash, brackets, and a comma or
 # Arabic comma only between two digits). Each repeat takes one character from two disjoint choices, so matching stays
 # linear on long input. `\d` is Unicode, so
 # Arabic-Indic and Persian digits count too. _is_phone() then decides whether the run is really a phone.
 _NUMBER_RE = re.compile(r"\+?\d(?:[\d \t().\-/]|[,\u060c](?=\d))*\d")  # a comma joins only digit to digit
-_DATE_TOKEN_RE = re.compile(r"\d{1,4}[-./]\d{1,2}[-./]\d{1,4}")  # 2026-12-01, 01-12-2026, 12.12.2026
+_DATE_TOKEN_RE = re.compile(r"(\d{1,4})([-./])(\d{1,2})\2(\d{1,4})")  # 2026-12-01, 01-12-2026, 12.12.2026
 _PRICE_TOKEN_RE = re.compile(r"\d{1,3}(?:[.,]\d{3})+(?:[.,]\d{1,2})?")  # 1.500.000, 1,500,000.50
 _YEAR_TOKEN_RE = re.compile(r"(?:19|20)\d{2}")
 PHONE_MIN_DIGITS = 9
@@ -160,6 +161,23 @@ def _digit_count(text):
     return sum(ch.isdigit() for ch in text)
 
 
+def _is_date(token):
+    """A date is year-month-day with a 4-digit year, or day-month-year / month-day-year with a 2- or 4-digit year,
+    one separator throughout, month 1-12 and day 1-31. Anything else ("0100-12-3456", "123-45-6789") is not a date
+    and goes to the phone check. int() reads Arabic-Indic and Persian digits too."""
+    m = _DATE_TOKEN_RE.fullmatch(token)
+    if not m:
+        return False
+    first, _, middle, last = m.groups()
+
+    def valid(day, month):
+        return 1 <= int(month) <= 12 and 1 <= int(day) <= 31
+
+    if len(first) == 4:
+        return len(last) <= 2 and valid(last, middle)
+    return len(first) <= 2 and len(last) in (2, 4) and (valid(first, middle) or valid(middle, first))
+
+
 def _is_phone(run):
     """A run of digits is a phone when it holds at least PHONE_MIN_DIGITS digits once dates and prices are taken out.
     Not phones: a list of years ("2026 2027"), a date ("01-12-2026", "12.12.2026", "2026-12-01" with a time after it),
@@ -167,7 +185,7 @@ def _is_phone(run):
     tokens = [t.strip(",\u060c") for t in run.split()]  # "2026, 2027" is two years, not one number
     if all(_YEAR_TOKEN_RE.fullmatch(t) for t in tokens):
         return False
-    rest = [t for t in tokens if not (_DATE_TOKEN_RE.fullmatch(t) or _PRICE_TOKEN_RE.fullmatch(t))]
+    rest = [t for t in tokens if not (_is_date(t) or _PRICE_TOKEN_RE.fullmatch(t))]
     return _digit_count("".join(rest)) >= PHONE_MIN_DIGITS
 
 

@@ -282,3 +282,77 @@ def test_the_phone_regex_stays_fast_on_long_input(hostile):
     assistant.mask_contact_data(hostile)
     assistant._redact(hostile)
     assert time.perf_counter() - started < 0.5  # linear: a few milliseconds; backtracking would take minutes
+
+
+# --- Reviewer round 2 (PR #40): date shapes need a real month and day; "a@b@c.com" ------------------------------
+
+
+@pytest.mark.parametrize(
+    "text, expected",
+    [
+        ("call 0100-12-3456", "call [number]"),  # 4-digit "year", but 3456 is no day
+        ("call 010-0123-4567", "call [number]"),
+        ("id 123-45-6789", "id [number]"),  # a 3-digit first part is neither a day nor a year
+        ("call 0100.13.3456", "call [number]"),
+    ],
+)
+def test_phones_shaped_like_dates_are_masked(text, expected):
+    assert assistant.mask_contact_data(text) == expected
+
+
+@pytest.mark.parametrize(
+    "token, is_date",
+    [
+        ("2026-12-01", True),
+        ("01/12/2026", True),
+        ("12/31/2026", True),  # month-day-year
+        ("01.12.26", True),
+        ("\u0660\u0661-\u0661\u0662-\u0662\u0660\u0662\u0666", True),  # Arabic-Indic 01-12-2026
+        ("2026-13-01", False),
+        ("2026-12-32", False),
+        ("32/13/2026", False),
+        ("01/12/202", False),  # 3-digit year
+        ("2026-12/01", False),  # mixed separators
+        ("0100-12-3456", False),
+        ("123-45-6789", False),
+    ],
+)
+def test_is_date_checks_month_day_and_year(token, is_date):
+    assert assistant._is_date(token) is is_date
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "on 2026-12-01",
+        "on 01/12/2026",
+        "\u0627\u0644\u0645\u0648\u0639\u062f \u0660\u0661-\u0661\u0662-\u0662\u0660\u0662\u0666",
+    ],
+)
+def test_real_dates_stay_visible(text):
+    assert assistant.mask_contact_data(text) == text
+
+
+def test_an_address_after_an_extra_at_sign_is_masked():
+    assert assistant.mask_contact_data("write a@b@c.com now") == "write a@[email] now"
+    assert "b@c.com" not in assistant.mask_contact_data("x@@y@b@c.com")
+
+
+@pytest.mark.parametrize(
+    "hostile",
+    [
+        "a" * 10000,
+        "a@" * 5000,
+        "@" * 10000,
+        ("a@" + "b" * 50) * 190,
+        "a@" + "b" * 10000,
+        ("0100-12-" * 1250) + "x",
+    ],
+)
+def test_the_email_and_date_checks_stay_fast_on_long_input(hostile):
+    import time
+
+    started = time.perf_counter()
+    assistant.mask_contact_data(hostile)
+    assistant._redact(hostile)
+    assert time.perf_counter() - started < 0.5  # linear: a few milliseconds; backtracking would take minutes
