@@ -25,8 +25,7 @@ from rest_framework.views import APIView
 
 from apps.audit.models import AuditEntry
 from apps.core.permissions import READ_ROLES, StaffReadPermission
-from apps.core.stale import CLOSED_STATUSES, STALE_DAYS, stale_leads
-from apps.core.stale import DEFINITION as STALE_DEFINITION
+from apps.core.stale import CLOSED_STATUSES, STALE_DAYS, STALE_DEFINITION, stale_leads
 from apps.core.utils import mail_mode
 from apps.engines.registry import EngineRegistry
 from apps.leads import pipeline, site_settings

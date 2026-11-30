@@ -280,14 +280,25 @@ def test_a_future_follow_up_means_not_stale_and_a_past_one_does_not_help():
     assert overdue.reference in refs and today.reference in refs
 
 
+# Saved in the database, so no NUL byte here: PostgreSQL text fields can never hold NUL (0x00). The NUL case is tested
+# on the cleaner directly below.
 HOSTILE_NAMES = [
     "\u202eSara",  # right-to-left override
     "Sa\u200bra",  # zero-width space
     "\u2066Sara\u2069",  # isolate marks
     "Sara\u200f",  # right-to-left mark
-    "\x07Sara\x00",  # control characters
+    "\x07Sara\x1b",  # control characters (bell, escape)
     "\ufeffSara",  # byte order mark
 ]
+
+
+@pytest.mark.parametrize("hostile", ["\x07Sara\x00", "\x00Sara", "Sa\x00ra", "\x00\u202e\x07"])
+def test_the_first_name_cleaner_removes_nul_and_control_characters(hostile):
+    from apps.core.stale_leads import first_name
+
+    name = first_name(hostile)
+    assert "\x00" not in name and "\x07" not in name and "\u202e" not in name
+    assert name in ("Sara", "Sa", "")
 
 
 @pytest.mark.parametrize("hostile", HOSTILE_NAMES)
@@ -299,7 +310,7 @@ def test_bidi_and_control_characters_never_reach_the_draft(hostile):
     assert name in ("Sara", "Sa")
     idle(10, name=hostile)
     draft = get().json()["data"]["results"][0]["draft_follow_up"]
-    for bad in ("\u202e", "\u200b", "\u2066", "\u2069", "\u200f", "\x07", "\x00", "\ufeff"):
+    for bad in ("\u202e", "\u200b", "\u2066", "\u2069", "\u200f", "\x07", "\x1b", "\ufeff"):
         assert bad not in draft
 
 

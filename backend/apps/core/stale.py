@@ -23,7 +23,7 @@ CLOSED_STATUSES = ("completed", "declined", "canceled")
 WON_LOST_QUOTES = (Request.QuoteStatus.ACCEPTED, Request.QuoteStatus.LOST)
 STALE_DAYS = 7  # default taken: an open request with no activity for 7 days is "stale"; the owner may change it
 
-DEFINITION = (
+STALE_DEFINITION = (
     "Open requests (not completed, declined, canceled; not won or lost; with consent) with no activity "
     "(request change, event or appointment change) for more than {days} days and no future follow-up or appointment."
 )
