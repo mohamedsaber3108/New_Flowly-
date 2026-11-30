@@ -1,25 +1,28 @@
 {% extends "admin/base_site.html" %}
 {% load i18n %}
 {% comment %}FLW-ADM-10: confirm page for every bulk action on requests. Count, scope, a preview of up to 20 rows
-(reference and stage only, no email or phone), Confirm and Cancel. Cancel is a link: it changes nothing.{% endcomment %}
+(reference and stage only, no email or phone), Confirm and Cancel. Confirm posts a signed token bound to these rows
+and this count; Cancel is a link and changes nothing.{% endcomment %}
 
 {% block breadcrumbs %}{% endblock %}
 
 {% block content %}
 <div id="flowly-bulk-confirm" class="bg-white border border-base-200 rounded-default p-6 dark:bg-base-900 dark:border-base-800" style="max-width:760px">
   <h1 class="font-semibold text-lg mb-4">{{ action_title }}</h1>
+  {% if stale %}<p id="flowly-bulk-stale" class="mb-4 font-semibold">{% translate "The selection changed or this preview expired. Nothing was changed. Check the rows below and confirm again." %}</p>{% endif %}
   <p class="mb-2"><strong>{% translate "Rows" %}:</strong> <span id="flowly-bulk-count">{{ count }}</span></p>
-  <p class="mb-2"><strong>{% translate "Scope" %}:</strong> {{ scope.selection }}</p>
-  {% if scope.filters %}
+  <p class="mb-2"><strong>{% translate "Scope" %}:</strong> <span id="flowly-bulk-scope">{{ selection_label }}</span></p>
+  {% if filters %}
   <ul class="mb-4" id="flowly-bulk-filters">
-    {% for name, value in scope.filters.items %}<li><bdi>{{ name }}</bdi> = <bdi dir="ltr">{{ value }}</bdi></li>{% endfor %}
+    {% for name, value in filters.items %}<li><bdi>{{ name }}</bdi> = <bdi dir="ltr">{{ value }}</bdi></li>{% endfor %}
   </ul>
   {% endif %}
 
+  {% if count %}
   <table class="w-full mb-4" id="flowly-bulk-preview" style="border-collapse:collapse">
     <thead><tr><th style="text-align:start;padding:6px">{% translate "Reference" %}</th><th style="text-align:start;padding:6px">{% translate "Stage" %}</th></tr></thead>
     <tbody>
-      {% for row in preview %}<tr><td style="padding:6px"><bdi dir="ltr">{{ row.reference }}</bdi></td><td style="padding:6px">{{ row.status }}</td></tr>{% endfor %}
+      {% for row in preview %}<tr><td style="padding:6px"><bdi dir="ltr">{{ row.reference }}</bdi></td><td style="padding:6px">{{ row.stage }}</td></tr>{% endfor %}
     </tbody>
   </table>
   {% if count > preview_limit %}<p class="mb-4">{% blocktranslate with shown=preview_limit %}Showing the first {{ shown }}.{% endblocktranslate %}</p>{% endif %}
@@ -28,11 +31,15 @@
     {% csrf_token %}
     <input type="hidden" name="action" value="{{ action_name }}">
     <input type="hidden" name="index" value="0">
-    <input type="hidden" name="{{ confirm_field }}" value="yes">
+    <input type="hidden" name="{{ token_field }}" value="{{ token }}">
     {% if select_across %}<input type="hidden" name="select_across" value="1">{% else %}<input type="hidden" name="select_across" value="0">{% endif %}
     {% for pk in selected_ids %}<input type="hidden" name="{{ action_checkbox_name }}" value="{{ pk }}">{% endfor %}
     <button type="submit" id="flowly-bulk-confirm-button" class="bg-primary-600 text-white font-semibold px-4 py-2 rounded-default">{% translate "Confirm" %}</button>
     <a href="{{ cancel_url }}" id="flowly-bulk-cancel" class="px-4 py-2">{% translate "Cancel" %}</a>
   </form>
+  {% else %}
+  <p id="flowly-bulk-empty" class="mb-4">{% translate "No rows match. There is nothing to change." %}</p>
+  <a href="{{ cancel_url }}" id="flowly-bulk-cancel" class="px-4 py-2">{% translate "Back to the list" %}</a>
+  {% endif %}
 </div>
 {% endblock %}

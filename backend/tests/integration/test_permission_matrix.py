@@ -468,9 +468,8 @@ def test_staff_and_the_owner_keep_the_mark_actions_when_they_may_change():
     client.force_login(root)
     page = client.get("/admin/leads/request/").content.decode()
     assert "Mark as confirmed" in page
-    client.post(
-        "/admin/leads/request/",
-        {"action": "mark_confirmed", "_selected_action": [str(req.pk)], "flowly_confirm": "yes"},
-    )
+    from tests.admin_bulk import confirm  # FLW-ADM-10: preview first, then confirm with its token
+
+    confirm(client, "/admin/leads/request/", "mark_confirmed", [req.pk])
     req.refresh_from_db()
     assert req.status == "confirmed"

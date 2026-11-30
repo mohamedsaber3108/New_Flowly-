@@ -3,6 +3,7 @@ from django.test import Client
 from django.urls import reverse
 
 from apps.leads.models import Appointment, Request
+from tests.admin_bulk import confirm
 from tests.factories import AppointmentFactory, RequestEventFactory, RequestFactory, UserFactory
 
 pytestmark = pytest.mark.django_db
@@ -48,10 +49,7 @@ def test_admin_search_and_filter(admin_client):
 
 def test_export_csv_action_neutralises_formulas(admin_client):
     req = RequestFactory(name="=HYPERLINK(1)", internal_note="+cmd")
-    response = admin_client.post(
-        reverse("admin:leads_request_changelist"),
-        {"action": "export_csv", "_selected_action": [str(req.pk)], "flowly_confirm": "yes"},
-    )
+    response = confirm(admin_client, reverse("admin:leads_request_changelist"), "export_csv", [req.pk])
     text = response.content.decode("utf-8-sig")
     assert response.status_code == 200 and response["Content-Type"].startswith("text/csv")
     assert "'=HYPERLINK(1)" in text and "'+cmd" in text
@@ -60,10 +58,7 @@ def test_export_csv_action_neutralises_formulas(admin_client):
 def test_bulk_status_action_updates_requests_and_events(admin_client):
     req = RequestFactory()
     AppointmentFactory(request=req)
-    admin_client.post(
-        reverse("admin:leads_request_changelist"),
-        {"action": "mark_confirmed", "_selected_action": [str(req.pk)], "flowly_confirm": "yes"},
-    )
+    confirm(admin_client, reverse("admin:leads_request_changelist"), "mark_confirmed", [req.pk])
     req.refresh_from_db()
     assert req.status == "confirmed"
     assert Appointment.objects.get(request=req).status == "confirmed"
@@ -74,10 +69,7 @@ def test_bulk_action_reports_slot_conflict(admin_client):
     old = RequestFactory(status="canceled")
     AppointmentFactory(request=old, status="canceled")
     AppointmentFactory(request=RequestFactory())
-    admin_client.post(
-        reverse("admin:leads_request_changelist"),
-        {"action": "mark_confirmed", "_selected_action": [str(old.pk)], "flowly_confirm": "yes"},
-    )
+    confirm(admin_client, reverse("admin:leads_request_changelist"), "mark_confirmed", [old.pk])
     assert Request.objects.get(pk=old.pk).status == "canceled"
 
 

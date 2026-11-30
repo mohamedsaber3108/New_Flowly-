@@ -239,7 +239,10 @@ def test_csv_export_is_recorded_and_fails_closed(admin_client):
     client, root = admin_client
     req = RequestFactory()
     url = "/admin/leads/request/"
-    confirm = {"action": "export_csv", "_selected_action": [str(req.pk)], "flowly_confirm": "yes"}  # FLW-ADM-10
+    from tests.admin_bulk import form_of, preview  # FLW-ADM-10: preview first, then confirm with its token
+
+    token, ids = form_of(preview(client, url, "export_csv", [req.pk]))
+    confirm = {"action": "export_csv", "index": "0", "_selected_action": ids, "flowly_token": token}
     ok = client.post(url, confirm)
     assert ok.status_code == 200 and ok["Content-Type"].startswith("text/csv")
     entry = only(A.EXPORT_REQUESTS)
