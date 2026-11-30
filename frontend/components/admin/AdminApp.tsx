@@ -14,12 +14,12 @@ const ALL:Role[]=['owner','staff','viewer'];
 const SECTIONS:Section[]=[
  {id:'overview',path:'/admin',icon:LayoutDashboard,roles:ALL,en:'Overview',ar:'نظرة عامة',render:c=><Overview ctx={c}/>},
  {id:'leads',path:'/admin/leads',icon:Inbox,roles:ALL,en:'Leads',ar:'الطلبات',render:c=><Leads ctx={c}/>},
- {id:'team',path:'/admin/team',icon:Users,roles:['owner'],en:'Team and roles',ar:'الفريق والأدوار',render:c=><Team ctx={c}/>},
+ {id:'team',path:'/admin/team',icon:Users,roles:ALL,en:'Team and roles',ar:'الفريق والأدوار',render:c=><Team ctx={c}/>},
  {id:'audit',path:'/admin/audit',icon:ScrollText,roles:['owner'],en:'Audit',ar:'التدقيق',render:c=><Audit ctx={c}/>},
  {id:'security',path:'/admin/security',icon:ShieldCheck,roles:['owner'],en:'Security',ar:'الأمان',render:c=><Security ctx={c}/>},
  {id:'settings',path:'/admin/settings',icon:Settings,roles:ALL,en:'Settings',ar:'الإعدادات',render:c=><SettingsPage ctx={c}/>},
- {id:'engines',path:'/admin/engines',icon:Cpu,roles:['owner','staff'],en:'Engines',ar:'المحرّكات',render:c=><EnginesPage ctx={c}/>},
- {id:'ai',path:'/admin/ai',icon:Bot,roles:['owner','staff'],en:'AI',ar:'الذكاء الاصطناعي',render:c=><AiPage ctx={c}/>},
+ {id:'engines',path:'/admin/engines',icon:Cpu,roles:ALL,en:'Engines',ar:'المحرّكات',render:c=><EnginesPage ctx={c}/>},
+ {id:'ai',path:'/admin/ai',icon:Bot,roles:['owner'],en:'AI',ar:'الذكاء الاصطناعي',render:c=><AiPage ctx={c}/>},
 ];
 const REFERENCE=/^FLW-\d{8}-[A-Z0-9]{8}$/i;
 const norm=(p:string)=>p.replace(/\/$/,'')||'/';
@@ -41,7 +41,8 @@ export default function AdminApp({path}:{path:string}){
  const [theme,setTheme]=useState<'light'|'dark'>('light');
  const [collapsed,setCollapsed]=useState(false),[sheet,setSheet]=useState(false),[palette,setPalette]=useState(false),[menu,setMenu]=useState(false);
  const t=(en:string,ar:string)=>lang?ar:en;
- const num=(n:number)=>new Intl.NumberFormat(lang?'ar-EG':'en').format(n);
+ // A value that is not a real number (NaN, null, a string from a broken answer) shows a dash, never "NaN" and never 0.
+ const num=(n:number)=>typeof n==='number'&&Number.isFinite(n)?new Intl.NumberFormat(lang?'ar-EG':'en').format(n):'—';
  const session=useStaffSession(lang);
  const {loc,navigate}=useRoute(path);
  useEffect(()=>{try{setLang(localStorage.getItem('flowly-language')==='ar'?1:0);setCollapsed(localStorage.getItem('flowly-admin-sidebar')==='collapsed');}catch{/* private mode */}},[]);
