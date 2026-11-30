@@ -42,8 +42,19 @@ async function step(name, fn) {
   try { await fn(); results.push([name, true]); console.log('PASS ' + name); }
   catch (e) { results.push([name, false]); console.log('FAIL ' + name + '\n     ' + String(e.message).replace(/\s+/g, ' ').slice(0, 500)); }
 }
-async function open({lang = 'en', reduced = false, width = 1366} = {}) {
+async function open({lang = 'en', reduced = false, width = 1366, dark = false} = {}) {
   const ctx = await browser.newContext({viewport: {width, height: 900}, reducedMotion: reduced ? 'reduce' : 'no-preference'});
+  await ctx.addInitScript(d => { try { if (d) localStorage.setItem('flowly-theme', 'dark'); } catch {} }, dark);
+  // First sight of the hero: a MutationObserver callback runs right after React's first commit, before the first paint.
+  // It records the intro state and the real computed opacity of the first headline word at that moment.
+  await ctx.addInitScript(() => {
+    window.__first = null;
+    const look = () => {
+      const hero = document.querySelector('.hero'), word = document.querySelector('.hero .iw');
+      if (hero && word && !window.__first) window.__first = {state: hero.dataset.intro, opacity: getComputedStyle(word).opacity, skip: !!document.querySelector('.intro-skip')};
+    };
+    new MutationObserver(look).observe(document, {childList: true, subtree: true});
+  });
   await ctx.addInitScript(l => {
     try { localStorage.setItem('flowly-language', l); } catch {}
     window.__cls = 0;
@@ -195,6 +206,63 @@ for (const lang of ['en', 'ar']) {
     // (38 nodes) and the language button name (see .usam-ops/plan/ci/flw-ui-03.txt).
     const done = await page.evaluate(() => axe.run('.hero'));
     assert.equal(bad(done).join(' | '), '', 'when done');
+    await ctx.close();
+  });
+}
+
+// Round 1 (PR #49 Reviewer)
+for (const dark of [false, true]) {
+  await step(`lane badge text reaches 4.5:1 contrast in the ${dark ? 'dark' : 'light'} theme`, async () => {
+    const {ctx, page} = await open({dark});
+    await page.waitForSelector('.hero[data-intro="done"]', {timeout: 8000});
+    const r = await page.evaluate(() => {
+      const theme = document.documentElement.dataset.theme;
+      const lum = c => { const [R, G, B] = c.match(/[\d.]+/g).slice(0, 3).map(Number).map(v => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }); return 0.2126 * R + 0.7152 * G + 0.0722 * B; };
+      return [...document.querySelectorAll('.intro-lanes li b')].map(b => {
+        const s = getComputedStyle(b), a = lum(s.color), c = lum(s.backgroundColor);
+        return {theme, ratio: (Math.max(a, c) + 0.05) / (Math.min(a, c) + 0.05)};
+      });
+    });
+    assert.equal(r.length, 3);
+    assert.equal(r[0].theme, dark ? 'dark' : 'light');
+    for (const x of r) assert(x.ratio >= 4.5, 'badge contrast ' + x.ratio.toFixed(2));
+    await ctx.close();
+  });
+}
+
+await step('when the timer ends while Skip has focus, focus moves to the call to action (not lost)', async () => {
+  const {ctx, page} = await open();
+  await page.waitForSelector('.hero[data-intro="play"]', {timeout: 3000});
+  let reached = false;
+  for (let i = 0; i < 25 && !reached; i++) {
+    await page.keyboard.press('Tab');
+    reached = await page.evaluate(() => document.activeElement?.classList.contains('intro-skip'));
+  }
+  assert(reached, 'Skip focused');
+  await page.waitForSelector('.hero[data-intro="done"]', {timeout: 8000}); // the timer, no key pressed
+  assert.equal(await page.locator('.intro-skip').count(), 0);
+  assert(await page.evaluate(() => document.activeElement?.closest('.hero-actions') !== null), 'focus is on the call to action, not on body');
+  await ctx.close();
+});
+
+await step('no flash of the final frame: the very first frame is already the start frame', async () => {
+  const {ctx, page} = await open();
+  const first = await page.evaluate(() => window.__first);
+  assert(first, 'hero was seen');
+  assert.equal(first.state, 'play', 'first sight is already the playing state');
+  assert(first.skip, 'Skip is there from the first frame');
+  assert(parseFloat(first.opacity) < 0.5, 'headline word starts hidden, opacity ' + first.opacity);
+  await ctx.close();
+});
+
+for (const reduced of [false, true]) {
+  await step(`second visit and reduced motion start on the final frame at once, no hidden start [${reduced ? 'reduced motion' : 'second visit'}]`, async () => {
+    const {ctx, page} = await open({reduced});
+    if (!reduced) { await page.waitForSelector('.hero[data-intro="done"]', {timeout: 8000}); await page.reload({waitUntil: 'domcontentloaded'}); await page.waitForSelector('.hero h1'); }
+    const first = await page.evaluate(() => window.__first);
+    assert.equal(first.state, 'done');
+    assert.equal(first.opacity, '1');
+    assert.equal(first.skip, false);
     await ctx.close();
   });
 }

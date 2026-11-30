@@ -11,17 +11,22 @@ import UsamLogo from './UsamLogo';
 export function Flowmark({className=''}:{className?:string}){return <svg className={className} viewBox="0 0 40 40" fill="none" aria-hidden="true"><path d="M6 24C6 14 14 6 24 6H33V15H24C19 15 15 19 15 24V33H6V24Z" fill="currentColor"/><path d="M18 34C18 25 25 18 34 18V27C30 27 27 30 27 34H18Z" fill="currentColor"/></svg>}
 const iconMap:Record<string,React.ElementType>={ai:Sparkles,operations:Layers3,growth:BarChart3,creative:Mic,engineering:Code2,government:Landmark,industry:Building2,whitelabel:Globe2};
 function Icon({id,size=22}:{id:string;size?:number}){const I=iconMap[id]||Layers3;return <I size={size} strokeWidth={1.5}/>}
+// FLW-UI-03: decided before the first render, so the first frame is already the start frame (no flash of the final state).
+// Pure read (no write: React may call a lazy initial state twice); the effect below sets the once-per-session flag.
+// On the server there is no storage: 'done' (the final frame).
+function bootHeroIntro(initialPath:string):'done'|'play'{try{if(typeof window==='undefined'||(initialPath.replace(/\/$/,'')||'/')!=='/')return 'done';return sessionStorage.getItem('flowly-hero-played')||matchMedia('(prefers-reduced-motion: reduce)').matches?'done':'play';}catch{return 'done';}}
+const focusHeroAction=()=>(document.querySelector('.hero-actions a') as HTMLElement|null)?.focus();
 export default function FlowlyApp({initialPath='/'}:{initialPath?:string}){
  const [lang,setLang]=useState(0),[dark,setDark]=useState(false),[mobile,setMobile]=useState(false),[mega,setMega]=useState(false),[active,setActive]=useState(0),[faq,setFaq]=useState<number|null>(0),[filter,setFilter]=useState('all'),[query,setQuery]=useState(''),[showIntro,setShowIntro]=useState(false);
- const [heroIntro,setHeroIntro]=useState<'done'|'play'>('done');
+ const [heroIntro,setHeroIntro]=useState<'done'|'play'>(()=>bootHeroIntro(initialPath));
  const t=(v:readonly string[])=>v[lang];const path=initialPath.replace(/\/$/,'')||'/';const isAdmin=path==='/admin'||(path.startsWith('/admin/')&&path!=='/admin/classic');
  useEffect(()=>{if(isAdmin)return;document.documentElement.lang=lang?'ar':'en';document.documentElement.dir=lang?'rtl':'ltr';document.documentElement.dataset.theme=dark?'dark':'light';},[lang,dark]);
  useEffect(()=>{try{setLang(localStorage.getItem('flowly-language')==='ar'?1:0);setDark(localStorage.getItem('flowly-theme')==='dark');}catch{} const p=new URLSearchParams(location.search);if(p.get('group'))setFilter(p.get('group')!);const onPop=()=>setFilter(new URLSearchParams(location.search).get('group')||'all');window.addEventListener('popstate',onPop);return()=>window.removeEventListener('popstate',onPop);},[]);
- // FLW-UI-03: the 5 s landing intro plays once per browser session, never under reduced motion. The page renders its final frame
- // first (no script needed); data-intro="play" only hides parts of it and the CSS reveals them. The flag is set at the start so a
- // second effect run (dev strict mode) does not restart it; the timer is not cleared on purpose.
- useEffect(()=>{if(path!=='/')return;try{if(sessionStorage.getItem('flowly-hero-played')||matchMedia('(prefers-reduced-motion: reduce)').matches)return;sessionStorage.setItem('flowly-hero-played','1');}catch{return;}setHeroIntro('play');setTimeout(()=>setHeroIntro('done'),5000);},[path]);
- const skipIntro=()=>{setHeroIntro('done');(document.querySelector('.hero-actions a') as HTMLElement|null)?.focus();};
+ // FLW-UI-03: the 5 s landing intro plays once per browser session, never under reduced motion (decided in bootHeroIntro).
+ // The server HTML and a no-script page are the final frame; data-intro="play" only hides parts of it and the CSS reveals them.
+ // The flag is set when it starts; if Skip has focus when the timer ends, focus goes to the call to action (Skip is removed).
+ useEffect(()=>{if(heroIntro!=='play')return;try{sessionStorage.setItem('flowly-hero-played','1');}catch{}const id=setTimeout(()=>{if(document.activeElement?.classList.contains('intro-skip'))focusHeroAction();setHeroIntro('done');},5000);return()=>clearTimeout(id);},[heroIntro]);
+ const skipIntro=()=>{setHeroIntro('done');focusHeroAction();};
  const words=(s:string,from=0)=>s.split(' ').map((w,i)=><React.Fragment key={i}>{i>0&&' '}<span className="iw" style={{'--i':from+i} as React.CSSProperties}>{w}</span></React.Fragment>);
  // The service filter is part of the address: each change is a history entry, so Back returns to the previous filter.
  const chooseFilter=(id:string)=>{if(id===filter)return;setFilter(id);history.pushState(null,'',id==='all'?'/services':'/services?group='+id);};
