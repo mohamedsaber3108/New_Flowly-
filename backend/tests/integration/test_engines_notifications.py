@@ -209,8 +209,8 @@ def test_one_status_change_sends_what_it_sent_before(payload, settings, mailoutb
 def test_permissions_engine_reports_roles_and_permission_counts_and_changes_nothing():
     engine = EngineRegistry.get("permissions")
     before = {role: set(perms) for role, perms in ROLE_PERMISSIONS.items()}
-    assert engine.summary() == {"all": len(STAFF_READ_PERMISSIONS), "roles": {"owner": 7, "staff": 5, "viewer": 5}}
-    assert "7 permissions" in engine.description and "viewer 5" in engine.description
+    assert engine.summary() == {"all": len(STAFF_READ_PERMISSIONS), "roles": {"owner": 8, "staff": 5, "viewer": 5}}
+    assert "8 permissions" in engine.description and "viewer 5" in engine.description
     assert engine.health()["last_error"] is None
     assert {role: set(perms) for role, perms in ROLE_PERMISSIONS.items()} == before  # read only
 
