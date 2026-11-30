@@ -10,12 +10,15 @@ UID_CREATED = "engines.request_created"
 UID_STATUS_CHANGED = "engines.request_status_changed"
 
 
-@receiver(request_created, dispatch_uid=UID_CREATED)
+# weak=False: Django holds these receivers by a normal (strong) reference. With the default weak reference, a reload of
+# this module left Django's entry (same dispatch_uid, so it is not replaced) pointing at the OLD function, which Python
+# could then free, silently disconnecting the mail. dispatch_uid keeps a second connect a no-op.
+@receiver(request_created, dispatch_uid=UID_CREATED, weak=False)
 def publish_request_created(sender, req, appointment=None, **kwargs):
     EventBus.emit("request.created", req=req, appointment=appointment)
 
 
-@receiver(request_status_changed, dispatch_uid=UID_STATUS_CHANGED)
+@receiver(request_status_changed, dispatch_uid=UID_STATUS_CHANGED, weak=False)
 def publish_request_status_changed(sender, req, **kwargs):
     EventBus.emit("request.status_changed", req=req)
 
