@@ -47,7 +47,12 @@ and writes down what they did and when.
 
 ## 4. Stop the bleeding: existing switches only
 
-### 4.1 In the Django admin (owner or staff; takes effect within 60 seconds)
+### 4.1 In the Django admin (owner or staff; takes effect at once)
+
+Checked in the code: saving the settings clears the cached copy (`apps/leads/site_settings.py`, `clear_cache()`), and
+the cache is the shared database cache (`django.core.cache.backends.db.DatabaseCache` in `config/settings/base.py`), so
+every gunicorn worker reads the new value on its next request. The cache timeout (`CACHE_SECONDS = 60`) only matters if
+that clear fails.
 
 Admin > Settings (`SiteSettings`, `apps/leads/models.py`):
 
@@ -79,12 +84,14 @@ nginx also limits the admin URL and the API by address (`deploy/nginx.conf`); ch
 
 ### 4.3 Sign everyone on the team out
 
-- All team refresh tokens: `manage.py revoke_staff_tokens` (optional `--before <ISO time>`). Writes one
-  `tokens.revoked` audit entry with counts only. Every team member signs in again.
-- One account's authenticator (lost phone, suspected copy): `manage.py reset_staff_mfa --email <address>`; that person
-  enrols again at `/account/mfa/enroll/`. Writes an `mfa.reset` audit entry.
-- A team account that should not have access: in Django admin > Users, untick Active or change its status (audited as
-  `user.suspend`), or tick Deleted (soft delete, audited as `user.delete`). Hard delete is switched off on purpose.
+- **[owner on the server]** All team refresh tokens: `manage.py revoke_staff_tokens` (optional `--before <ISO time>`).
+  Writes one `tokens.revoked` audit entry with counts only. Every team member signs in again.
+- **[owner on the server]** One account's authenticator (lost phone, suspected copy):
+  `manage.py reset_staff_mfa --email <address>`; that person enrols again at `/account/mfa/enroll/`. Writes an
+  `mfa.reset` audit entry.
+- In the Django admin (owner): a team account that should not have access: in Users, untick Active or change its
+  status (audited as `user.suspend`), or tick Deleted (soft delete, audited as `user.delete`). Hard delete is switched
+  off on purpose.
 
 ## 5. Rotate a secret **[owner on the server]**
 
@@ -94,12 +101,26 @@ Names only. Generate the new value on the server, never paste it into chat, a ti
 | Env name | Where else to change it | Side effect |
 |---|---|---|
 | `SECRET_KEY` | - | all sessions, sign-in tokens (they are signed with it) and open password-reset links stop working; everyone signs in again |
-| `MFA_ENCRYPTION_KEY` | - | stored authenticator secrets can no longer be read: every enrolled team member must be reset (`reset_staff_mfa`) and enrol again. Keep the old value until then |
+| `MFA_ENCRYPTION_KEY` | - | stored authenticator secrets can no longer be read, so every code fails: the owner is locked out of the admin until `reset_staff_mfa` runs for the owner's account. Follow the order below |
 | `ADMIN_TOKEN` | - | the shared key (only used when `ALLOW_SHARED_ADMIN_TOKEN=True`) |
 | `EMAIL_HOST_PASSWORD` | the mail provider's account | then `manage.py send_test_email --to <address>` |
 | `AI_API_KEY` or `DIFY_API_KEY` | the AI provider's console | revoke the old key there first |
 | `GOOGLE_CLIENT_SECRET` | the Google Cloud console (OAuth client) | Google sign-in for customers |
-| `DATABASE_URL` (its password) | PostgreSQL (`ALTER ROLE` as the postgres user) | change both, then restart |
+| `DATABASE_URL` (its password) | PostgreSQL: see below (never put the password on a command line) | change both, then restart |
+
+Database password, without it landing in shell history: open `sudo -u postgres psql`, type `\password flowly` (the
+role is `DB_USER`, default `flowly`), enter the new value twice at the prompt, `\q`. Then put the same value in
+`DATABASE_URL` in `backend/.env` with an editor and restart gunicorn.
+
+Order for `MFA_ENCRYPTION_KEY` (the owner must have a shell on the server the whole time):
+
+1. Keep the old value in a safe place until step 6.
+2. Set the new value in `backend/.env`, then `sudo systemctl restart gunicorn`. From now on every authenticator code
+   fails, including the owner's.
+3. `manage.py reset_staff_mfa --email <owner address>` first.
+4. The owner signs in with email and password and enrols again at `/account/mfa/enroll/`.
+5. `manage.py reset_staff_mfa --email <address>` for every other enrolled team member; each one enrols again.
+6. When everyone works, throw the old value away.
 
 Bedrock credentials are not in the settings: boto3 reads its usual credential chain (not in code). Rotate them in AWS.
 After a leak: also check the audit log (section 8) and the git history for the leaked value.
@@ -113,7 +134,9 @@ sudo bash /var/www/flowly/deploy/rollback.sh <commit>   # back to a given commit
 
 It checks out the commit, reinstalls packages, collects static files, rebuilds the frontend, restarts gunicorn,
 reloads nginx and waits for `/health/`. It does NOT reverse database migrations: if the bad release added one, restore
-the pre-deploy dump (section 7) or migrate back by hand (`manage.py migrate <app> <number>`). Exit code 2 means the
+the pre-deploy dump (section 7) or migrate back by hand. Before migrating back, take a dump of the current state
+(`sudo bash /var/www/flowly/deploy/backup.sh`, then copy that file aside as in section 7 step 2), because a reverse
+migration can drop columns and their data; then `manage.py migrate <app> <number>`. Exit code 2 means the
 backend is back but the frontend was not rebuilt (read the messages). Fix forward later with `deploy/deploy.sh`.
 
 ## 7. Restore the database **[owner on the server]**
@@ -121,15 +144,27 @@ backend is back but the frontend was not rebuilt (read the messages). Fix forwar
 Dumps: nightly from `deploy/backup.sh` (cron `/etc/cron.d/flowly-backup`, kept 14 days in `/var/backups/flowly`), and
 the one taken by hand before each deploy (see the deploy batch notes). Both are `pg_dump -Fc` files.
 
+`deploy/backup.sh` deletes files older than 14 days in `/var/backups/flowly` every night, so never restore straight from
+there: copy the dump aside first.
+
 1. Turn intake off (section 4.1) so nothing new is written.
-2. Take one more dump of the current state first: `sudo bash /var/www/flowly/deploy/backup.sh`.
-3. Stop the app: `sudo systemctl stop gunicorn`.
-4. Restore: `sudo -u postgres pg_restore -c -d flowly /var/backups/flowly/db-<stamp>.dump` (the command printed in
-   `deploy/backup.sh`; the database name is `DB_NAME`, default `flowly`).
-5. If the restored dump is from before a code release, roll the code back too (section 6).
-6. Start: `sudo systemctl start gunicorn`, check `/health/`, turn intake on again.
-7. Requests received between the dump and the restore are lost from the database: the team alert mails and
-   receipts of that time (if mail was on) are the only record.
+2. Copy the dump you will restore out of the pruned folder:
+   `sudo mkdir -p /root/flowly-restore && sudo cp /var/backups/flowly/db-<stamp>.dump /root/flowly-restore/`.
+3. Stop the app: `sudo systemctl stop gunicorn` (so nothing writes while you dump and restore).
+4. Safety dump of the current state, then copy it aside too:
+   `sudo bash /var/www/flowly/deploy/backup.sh`, then `sudo cp /var/backups/flowly/db-<new stamp>.dump /root/flowly-restore/`.
+5. Restore in one transaction (all or nothing), dropping only objects that exist:
+   `sudo -u postgres pg_restore --clean --if-exists --single-transaction -d flowly /root/flowly-restore/db-<stamp>.dump`
+   (the database name is `DB_NAME`, default `flowly`). If it fails, nothing was changed; the database is as before.
+6. Uploaded files (avatars) are not in the database dump. `deploy/backup.sh` also writes `media-<stamp>.tgz`. To
+   restore them as well: copy that file aside, keep the current folder
+   (`sudo mv /var/www/flowly-media /var/www/flowly-media.before-restore`), then
+   `sudo tar xzf /root/flowly-restore/media-<stamp>.tgz -C /var/www` (media folder `MEDIA_DIR`, default
+   `/var/www/flowly-media`).
+7. If the restored dump is from before a code release, roll the code back too (section 6).
+8. Start: `sudo systemctl start gunicorn`, check `/health/`, turn intake on again.
+9. Requests received between the dump and the restore are lost from the database: the team alert mails and
+   receipts of that time (if mail was on) are the only record. The safety dump from step 4 still holds them.
 
 A restore drill and an off-server copy of the dumps are not set up yet (matrix SEC-16, needs the owner).
 
