@@ -1,25 +1,24 @@
 """Stale leads with draft follow-ups (FLW-ADM-12, matrix ADM-21): GET /api/v1/admin/leads/stale/.
 
-Read only. Lists requests nobody touched for more than `days` days (query parameter, 1 to 90, default 7), oldest first,
+Read only. Lists stale requests (the shared rule in apps.core.stale, the same one as the KPI stale card) with no
+activity for more than `days` days (query parameter, 1 to 90, default 7), oldest last activity first,
 paginated like the leads list. Each row carries a draft follow-up text from a FIXED template in the request's language
 (Arabic or English): no AI, only the first name and the reference, nothing is sent. This path never calls the mail code.
 Permission: `leads:read` (owner, staff and viewer may read, like the leads list; the shared admin key gets 401).
 """
 
-from datetime import timedelta
+import unicodedata
 
 from django.utils import timezone
 from drf_spectacular.utils import OpenApiParameter, extend_schema
 from rest_framework import generics, serializers
 
-from apps.core.staff_api import CLOSED_STATUSES, StaffReadView
+from apps.core.staff_api import StaffReadView
+from apps.core.stale import STALE_DAYS, stale_leads
 from apps.leads.models import Request
 
-DEFAULT_DAYS = 7  # default taken: same as the "stale" number on the dashboard
+DEFAULT_DAYS = STALE_DAYS  # same as the "stale" card on the dashboard; the rule itself is apps.core.stale
 MAX_DAYS = 90
-# "Won" and "lost" are the quote outcomes of the pipeline (FL-15). A request without consent to be contacted is left
-# out (shortcut: this base has no separate opt-out field; add one here when it exists).
-WON_LOST_QUOTES = (Request.QuoteStatus.ACCEPTED, Request.QuoteStatus.LOST)
 
 # Fixed drafts. Placeholders: {name} is the first name only (or empty), {reference} is the request reference.
 DRAFTS = {
@@ -40,7 +39,10 @@ class StaleQuerySerializer(serializers.Serializer):
 
 
 def first_name(full_name):
-    parts = (full_name or "").split()
+    """First word of the name, with control, format (bidi marks and overrides, zero-width) and other invisible
+    characters removed, capped at MAX_FIRST_NAME characters."""
+    clean = "".join(ch if unicodedata.category(ch)[0] not in ("C", "Z") or ch == " " else " " for ch in full_name or "")
+    parts = clean.split()
     return parts[0][:MAX_FIRST_NAME] if parts else ""
 
 
@@ -53,6 +55,7 @@ def draft_follow_up(lead):
 
 
 class StaleLeadSerializer(serializers.ModelSerializer):
+    last_activity = serializers.DateTimeField(read_only=True)
     idle_days = serializers.SerializerMethodField()
     draft_follow_up = serializers.SerializerMethodField()
 
@@ -66,6 +69,7 @@ class StaleLeadSerializer(serializers.ModelSerializer):
             "language",
             "created_at",
             "updated_at",
+            "last_activity",
             "idle_days",
             "next_follow_up",
             "draft_follow_up",
@@ -73,7 +77,7 @@ class StaleLeadSerializer(serializers.ModelSerializer):
         read_only_fields = fields
 
     def get_idle_days(self, obj) -> int:
-        return max(0, (timezone.now() - obj.updated_at).days)
+        return max(0, (timezone.now() - obj.last_activity).days)  # from the last activity, not only updated_at
 
     def get_draft_follow_up(self, obj) -> str:
         return draft_follow_up(obj)
@@ -86,13 +90,7 @@ class StaleLeadListView(StaffReadView, generics.ListAPIView):
     def get_queryset(self):
         query = StaleQuerySerializer(data=self.request.query_params)
         query.is_valid(raise_exception=True)
-        cutoff = timezone.now() - timedelta(days=query.validated_data["days"])
-        return (
-            Request.objects.filter(updated_at__lt=cutoff, consent=True)
-            .exclude(status__in=CLOSED_STATUSES)
-            .exclude(quote_status__in=WON_LOST_QUOTES)
-            .order_by("updated_at", "reference")
-        )
+        return stale_leads(days=query.validated_data["days"]).order_by("last_activity", "reference")
 
     @extend_schema(
         tags=["staff"],

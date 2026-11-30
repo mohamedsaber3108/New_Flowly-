@@ -1,5 +1,6 @@
 """FLW-ADM-12: stale leads with draft follow-up texts (read only, nothing sent)."""
 
+import unicodedata
 from datetime import timedelta
 
 import pytest
@@ -109,6 +110,7 @@ def test_the_draft_has_only_the_first_name_and_rows_have_no_personal_columns():
         "language",
         "created_at",
         "updated_at",
+        "last_activity",
         "idle_days",
         "next_follow_up",
         "draft_follow_up",
@@ -192,3 +194,129 @@ def test_a_write_is_not_allowed():
 def test_the_lead_detail_route_still_works():
     lead = RequestFactory()
     assert client_for(OwnerFactory()).get(f"/api/v1/admin/leads/{lead.reference}/").status_code == 200
+
+
+# --- Reviewer round 1 (PR #34) ----------------------------------------------------------------------------------
+
+
+def kpi_stale_count():
+    return client_for(StaffFactory()).get("/api/v1/admin/kpis/").json()["data"]["stale"]["count"]
+
+
+def leads_filter_count():
+    return client_for(StaffFactory()).get("/api/v1/admin/leads/?stale=true").json()["data"]["count"]
+
+
+def test_the_kpi_card_the_leads_filter_and_the_stale_list_give_the_same_count():
+    idle(10)
+    idle(20, language="ar")
+    idle(30, status="declined")
+    idle(30, quote_status="accepted")
+    idle(30, consent=False)
+    idle(30, next_follow_up=timezone.localdate() + timedelta(days=3))
+    idle(3)
+    RequestFactory()
+    listed = get().json()["data"]["count"]
+    assert listed == 2
+    assert kpi_stale_count() == listed
+    assert leads_filter_count() == listed
+
+
+def add_event(lead, days_ago):
+    from apps.leads.models import RequestEvent
+
+    event = RequestEvent.objects.create(request=lead, event_type="note")
+    RequestEvent.objects.filter(pk=event.pk).update(created_at=timezone.now() - timedelta(days=days_ago))
+
+
+def add_appointment(lead, *, on, changed_days_ago=0, status="confirmed"):
+    from apps.leads.models import Appointment
+
+    appt = Appointment.objects.create(
+        request=lead, slot=f"{on.isoformat()}T10:00", date=on, time="10:00", status=status
+    )
+    Appointment.objects.filter(pk=appt.pk).update(updated_at=timezone.now() - timedelta(days=changed_days_ago))
+
+
+def test_a_recent_event_makes_the_lead_active_again():
+    lead = idle(20)
+    add_event(lead, days_ago=2)
+    assert references(get()) == []
+    row = get("?days=1").json()["data"]["results"][0]
+    assert row["reference"] == lead.reference and row["idle_days"] == 2
+
+
+def test_an_old_event_does_not_help():
+    lead = idle(20)
+    add_event(lead, days_ago=15)
+    row = get().json()["data"]["results"][0]
+    assert row["reference"] == lead.reference and row["idle_days"] == 15
+
+
+def test_a_recent_appointment_change_makes_the_lead_active_again():
+    lead = idle(20)
+    add_appointment(lead, on=timezone.localdate() - timedelta(days=5), changed_days_ago=1)
+    assert references(get()) == []
+
+
+def test_a_future_appointment_means_not_stale_even_if_idle():
+    lead = idle(20)
+    add_appointment(lead, on=timezone.localdate() + timedelta(days=4), changed_days_ago=20)
+    assert lead.reference not in references(get())
+
+
+def test_a_canceled_future_appointment_does_not_count():
+    lead = idle(20)
+    add_appointment(lead, on=timezone.localdate() + timedelta(days=4), changed_days_ago=20, status="canceled")
+    assert references(get()) == [lead.reference]
+
+
+def test_a_future_follow_up_means_not_stale_and_a_past_one_does_not_help():
+    planned = idle(20, next_follow_up=timezone.localdate() + timedelta(days=2))
+    overdue = idle(21, next_follow_up=timezone.localdate() - timedelta(days=2))
+    today = idle(22, next_follow_up=timezone.localdate())
+    refs = references(get())
+    assert planned.reference not in refs
+    assert overdue.reference in refs and today.reference in refs
+
+
+HOSTILE_NAMES = [
+    "\u202eSara",  # right-to-left override
+    "Sa\u200bra",  # zero-width space
+    "\u2066Sara\u2069",  # isolate marks
+    "Sara\u200f",  # right-to-left mark
+    "\x07Sara\x00",  # control characters
+    "\ufeffSara",  # byte order mark
+]
+
+
+@pytest.mark.parametrize("hostile", HOSTILE_NAMES)
+def test_bidi_and_control_characters_never_reach_the_draft(hostile):
+    from apps.core.stale_leads import first_name
+
+    name = first_name(hostile)
+    assert all(unicodedata.category(ch)[0] not in ("C", "Z") for ch in name)
+    assert name in ("Sara", "Sa")
+    idle(10, name=hostile)
+    draft = get().json()["data"]["results"][0]["draft_follow_up"]
+    for bad in ("\u202e", "\u200b", "\u2066", "\u2069", "\u200f", "\x07", "\x00", "\ufeff"):
+        assert bad not in draft
+
+
+def test_a_very_long_first_name_is_capped():
+    from apps.core.stale_leads import MAX_FIRST_NAME, first_name
+
+    assert first_name("A" * 500 + " Ali") == "A" * MAX_FIRST_NAME
+    idle(10, name="B" * 140)
+    draft = get().json()["data"]["results"][0]["draft_follow_up"]
+    assert "B" * MAX_FIRST_NAME in draft and "B" * (MAX_FIRST_NAME + 1) not in draft
+
+
+def test_the_list_uses_a_fixed_number_of_queries(django_assert_max_num_queries):
+    for n in range(15):
+        lead = idle(10 + n)
+        add_event(lead, days_ago=9 + n)
+    client = client_for(StaffFactory())
+    with django_assert_max_num_queries(6):  # sign-in user, count, page: not one query per lead
+        response = client.get(URL)
+    assert response.status_code == 200 and len(response.json()["data"]["results"]) == 15
