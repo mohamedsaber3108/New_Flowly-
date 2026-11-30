@@ -1,0 +1,16 @@
+{% extends "emails/base.html" %}
+{% block content %}
+{% if arabic %}
+<div dir="rtl" style="text-align:right">
+<p>مرحبًا {{ req.name }}،</p>
+<p>تذكير بموعد استشارتك مع Flowly للطلب <strong>{{ req.reference }}</strong>:</p>
+<p><strong><bdi dir="ltr">{{ when_date }}</bdi></strong> الساعة <strong><bdi dir="ltr">{{ when_time }}</bdi></strong> (بتوقيت القاهرة).</p>
+<p>إذا احتجت إلى تغيير الموعد، يمكنك الرد على هذه الرسالة أو مراجعة <a href="{{ frontend_url }}/status" style="color:#7e22ce">صفحة المتابعة</a>.</p>
+</div>
+{% else %}
+<p>Hi {{ req.name }},</p>
+<p>A reminder of your Flowly consultation for request <strong>{{ req.reference }}</strong>:</p>
+<p><strong>{{ when_date }}</strong> at <strong>{{ when_time }}</strong> (Cairo time).</p>
+<p>If you need to change it, reply to this email or see the <a href="{{ frontend_url }}/status" style="color:#7e22ce">status page</a>.</p>
+{% endif %}
+{% endblock %}

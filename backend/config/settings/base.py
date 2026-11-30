@@ -251,6 +251,11 @@ CACHES = {
 ADMIN_TOKEN = config("ADMIN_TOKEN", default="")  # legacy /team bearer token (>= 32 chars)
 # Where `manage.py export_audit_log` writes its daily JSONL + SHA-256 files (a folder on the app server).
 AUDIT_EXPORT_DIR = config("AUDIT_EXPORT_DIR", default=str(BASE_DIR / "audit_exports"))
+# Booking reminder email (FLW-NEW-01, `manage.py send_booking_reminders`). Default OFF until mail is live: with it off
+# the command only reports what it would send. The window is in hours before the consultation starts.
+BOOKING_REMINDERS_ENABLED = config("BOOKING_REMINDERS_ENABLED", default=False, cast=bool)
+BOOKING_REMINDER_FROM_HOURS = config("BOOKING_REMINDER_FROM_HOURS", default=20, cast=int)
+BOOKING_REMINDER_TO_HOURS = config("BOOKING_REMINDER_TO_HOURS", default=28, cast=int)
 # The shared ADMIN_TOKEN is ignored (401) unless this is True. Default off: team members sign in with a named account.
 ALLOW_SHARED_ADMIN_TOKEN = config("ALLOW_SHARED_ADMIN_TOKEN", default=False, cast=bool)
 
