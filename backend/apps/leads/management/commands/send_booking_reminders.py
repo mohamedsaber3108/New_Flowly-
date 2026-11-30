@@ -6,7 +6,8 @@
 Output holds counts and request references only (no name, no address).
 """
 
-from django.core.management.base import BaseCommand
+from django.core.exceptions import ImproperlyConfigured
+from django.core.management.base import BaseCommand, CommandError
 
 from apps.leads import reminders
 
@@ -19,7 +20,10 @@ class Command(BaseCommand):
 
     def handle(self, *args, **options):
         enabled = None if not options["dry_run"] else False
-        summary = reminders.run(enabled=enabled)
+        try:
+            summary = reminders.run(enabled=enabled)
+        except ImproperlyConfigured as exc:
+            raise CommandError(f"Booking reminders not run: {exc}") from exc
         if summary["errors"]:
             self.stdout.write(f"Skipped {summary['errors']} appointment(s) that could not be read (see the log).")
         if not summary["sending"]:

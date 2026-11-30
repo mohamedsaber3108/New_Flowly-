@@ -331,7 +331,71 @@ def test_short_notice_bookings_get_no_reminder():
 
 
 def test_the_short_notice_rule_follows_its_setting(settings):
-    settings.BOOKING_REMINDER_MIN_LEAD_HOURS = 24
+    settings.BOOKING_REMINDER_MIN_LEAD_HOURS = 29  # the smallest value allowed with the window ending at 28 h
     start = NOW + timedelta(hours=24)
     appt = booking(start, booked_at=start - timedelta(hours=30))
     assert [a.pk for a in reminders.due_appointments(NOW)] == [appt.pk]
+
+
+# --- Reviewer round 2 (PR #37) ----------------------------------------------------------------------------------
+
+
+def test_two_claims_on_the_same_row_the_second_gets_none():
+    appt = booking(NOW + timedelta(hours=24))
+    first, second = reminders.due_appointments(NOW)[0], Appointment.objects.get(pk=appt.pk)
+    assert reminders.claim(first) is True
+    assert reminders.claim(second) is False  # the row is already claimed: the UPDATE matches 0 rows
+    assert reminders.claim(first) is False
+
+
+def test_the_claim_update_is_single_table_and_guards_on_the_row_itself():
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+
+    appt = booking(NOW + timedelta(hours=24))
+    with CaptureQueriesContext(connection) as queries:
+        assert reminders.claim(appt) is True
+    updates = [q["sql"] for q in queries.captured_queries if q["sql"].upper().startswith("UPDATE")]
+    assert len(updates) == 1
+    sql = updates[0].upper()
+    assert '"LEADS_APPOINTMENT"' in sql and "JOIN" not in sql and "SELECT" not in sql  # no subquery, no join
+    assert '"REMINDER_SENT_AT" IS NULL' in sql and '"STATUS"' in sql and '"DATE"' in sql and '"TIME"' in sql
+    request_reads = [q["sql"].upper() for q in queries.captured_queries if '"LEADS_REQUEST"' in q["sql"].upper()]
+    assert request_reads  # the request row is read inside the same transaction
+    if connection.features.has_select_for_update:  # PostgreSQL in CI; SQLite has no row locks
+        assert any("FOR UPDATE" in q for q in request_reads)
+
+
+def test_a_claim_on_a_request_that_lost_consent_is_refused_on_the_locked_read():
+    appt = booking(NOW + timedelta(hours=24))
+    found = reminders.due_appointments(NOW)[0]
+    appt.request.__class__.objects.filter(pk=appt.request_id).update(consent=False)
+    assert reminders.claim(found) is False
+    assert Appointment.objects.get(pk=appt.pk).reminder_sent_at is None
+
+
+@pytest.mark.parametrize("lead", [28, 20, 0])
+def test_min_lead_must_be_greater_than_the_window_end(settings, lead):
+    from django.core.exceptions import ImproperlyConfigured
+
+    settings.BOOKING_REMINDER_MIN_LEAD_HOURS = lead
+    booking(NOW + timedelta(hours=24))
+    with pytest.raises(ImproperlyConfigured, match="BOOKING_REMINDER_MIN_LEAD_HOURS"):
+        run()
+    assert mail.outbox == []
+
+
+def test_a_window_that_is_empty_or_reversed_is_refused(settings):
+    from django.core.exceptions import ImproperlyConfigured
+
+    settings.BOOKING_REMINDER_FROM_HOURS = 28
+    with pytest.raises(ImproperlyConfigured, match="BOOKING_REMINDER_FROM_HOURS"):
+        run()
+
+
+def test_the_command_refuses_a_bad_min_lead_with_a_clear_message(settings):
+    from django.core.management.base import CommandError
+
+    settings.BOOKING_REMINDER_MIN_LEAD_HOURS = 24
+    with pytest.raises(CommandError, match="must be greater than BOOKING_REMINDER_TO_HOURS"):
+        call_command("send_booking_reminders", stdout=StringIO())

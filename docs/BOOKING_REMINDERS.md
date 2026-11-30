@@ -10,7 +10,9 @@ appointments already reminded (`Appointment.reminder_sent_at`).
 - `BOOKING_REMINDERS_ENABLED` (default off). While off the command only lists the references it would remind.
 - `BOOKING_REMINDER_FROM_HOURS` (default 20), `BOOKING_REMINDER_TO_HOURS` (default 28).
 - `BOOKING_REMINDER_MIN_LEAD_HOURS` (default 36): an appointment booked less than this many hours before it starts
-  gets no reminder (the booking receipt went out shortly before).
+  gets no reminder (the booking receipt went out shortly before). It must be greater than
+  `BOOKING_REMINDER_TO_HOURS`, and `BOOKING_REMINDER_FROM_HOURS` must be below `BOOKING_REMINDER_TO_HOURS`; otherwise
+  the command stops with a clear error and sends nothing (refused, not clamped).
 
 The command also only reports, and marks nothing as sent, while mail is not configured (console, file or dummy
 backend): the output says "mail is not configured".

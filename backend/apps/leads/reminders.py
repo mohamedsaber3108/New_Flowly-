@@ -17,11 +17,13 @@ from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from django.conf import settings
+from django.core.exceptions import ImproperlyConfigured
+from django.db import transaction
 from django.utils import timezone
 
 from apps.core.utils import mail_mode, send_template_email
 
-from .models import Appointment
+from .models import Appointment, Request
 
 logger = logging.getLogger("flowly.reminders")
 
@@ -47,6 +49,25 @@ def window(now):
     return now + timedelta(hours=settings.BOOKING_REMINDER_FROM_HOURS), now + timedelta(
         hours=settings.BOOKING_REMINDER_TO_HOURS
     )
+
+
+def check_settings():
+    """The short-notice limit must be past the window end. Otherwise an appointment booked between MIN_LEAD and
+    TO_HOURS before its start would get the reminder within the hour after its booking receipt. Refused, not
+    clamped: a silent change would hide a wrong setting."""
+    lead, start, end = (
+        settings.BOOKING_REMINDER_MIN_LEAD_HOURS,
+        settings.BOOKING_REMINDER_FROM_HOURS,
+        settings.BOOKING_REMINDER_TO_HOURS,
+    )
+    if not 0 <= start < end:
+        raise ImproperlyConfigured(
+            f"BOOKING_REMINDER_FROM_HOURS ({start}) must be 0 or more and below BOOKING_REMINDER_TO_HOURS ({end})."
+        )
+    if lead <= end:
+        raise ImproperlyConfigured(
+            f"BOOKING_REMINDER_MIN_LEAD_HOURS ({lead}) must be greater than BOOKING_REMINDER_TO_HOURS ({end})."
+        )
 
 
 def booked_too_late(appointment, start):
@@ -98,14 +119,29 @@ def due_appointments(now=None, errors=None):
 
 
 def claim(appointment):
-    """Mark the appointment as reminded, in ONE conditional UPDATE that re-checks everything that could have changed
-    since it was selected: not yet reminded, still confirmed, same date and time (so still in the window), consent
-    still given and the request still open. Returns True for exactly one caller."""
-    return bool(
-        _eligible(Appointment.objects.filter(pk=appointment.pk, date=appointment.date, time=appointment.time)).update(
-            reminder_sent_at=timezone.now()
-        )
-    )
+    """Mark the appointment as reminded. Returns True for exactly one caller, also on PostgreSQL READ COMMITTED.
+
+    How (round 2 of the review):
+    1. Inside one transaction, the request row is read with SELECT ... FOR UPDATE and its consent and status are
+       checked on that locked row. A concurrent consent change or close waits for this transaction (or this one waits
+       for it and then reads the committed value).
+    2. The appointment is claimed with a SINGLE-TABLE UPDATE: WHERE id = pk AND reminder_sent_at IS NULL AND
+       status = 'confirmed' AND date = d AND time = t. No join, no subquery: PostgreSQL locks the row it updates, and a
+       second concurrent UPDATE waits on that row lock, then re-evaluates its WHERE on the new row version
+       (reminder_sent_at is no longer NULL), so it updates 0 rows. So two overlapping runs can never both get 1.
+    """
+    with transaction.atomic():
+        req = Request.objects.select_for_update().filter(pk=appointment.request_id).first()
+        if req is None or not req.consent or req.status in CLOSED_REQUEST_STATUSES:
+            return False
+        updated = Appointment.objects.filter(
+            pk=appointment.pk,
+            reminder_sent_at__isnull=True,
+            status=Appointment.Status.CONFIRMED,
+            date=appointment.date,
+            time=appointment.time,
+        ).update(reminder_sent_at=timezone.now())
+        return updated == 1
 
 
 def release(appointment):
@@ -143,6 +179,7 @@ def run(now=None, enabled=None):
 
     Sends only when the flag is on AND mail is live; otherwise it reports what it would send (`mail_live` False
     says why)."""
+    check_settings()
     enabled = settings.BOOKING_REMINDERS_ENABLED if enabled is None else enabled
     live = mail_is_live()
     errors = []
