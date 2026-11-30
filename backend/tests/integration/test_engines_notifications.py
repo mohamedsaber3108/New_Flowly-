@@ -236,3 +236,36 @@ def test_the_engines_route_lists_five_engines_with_notifications_and_permissions
     assert rows["permissions"]["subscribed_events"] == []
     assert all(r["health"]["last_error"] is None and r["health"]["last_ok_at"] for r in rows.values())
     assert "viewer 5" in rows["permissions"]["description"]
+
+
+# --- strong receivers (fix(engines): no test-order mail loss) ---------------------------------------------------------
+
+
+def test_reloads_and_garbage_collection_never_lose_the_receivers_20_times(restart_state, settings, mailoutbox):
+    """The receivers are connected with weak=False: a reload of the module plus a forced garbage collection must
+    never leave a dead receiver. Each round sends one signal and must give exactly one visitor receipt."""
+    import gc
+
+    settings.TEAM_NOTIFY_EMAIL = ""
+    for round_number in range(20):
+        importlib.reload(engine_signals)
+        gc.collect()
+        request_created._live_receivers(None)  # Django drops dead weak receivers here; a strong one stays
+        assert engine_signals.receivers_connected(), round_number
+        uids = [key[0] for key, *_ in request_created.receivers]
+        assert uids.count("engines.request_created") == 1, round_number  # dispatch_uid: still one receiver
+        mailoutbox.clear()
+        request_created.send(sender=Request, req=make_request(), appointment=None)
+        assert [m.to for m in mailoutbox] == [[VISITOR["email"]]], round_number
+        assert EngineRegistry.get("notifications").health()["last_error"] is None, round_number
+
+
+def test_the_receivers_are_held_strongly():
+    for signal, uid in (
+        (request_created, engine_signals.UID_CREATED),
+        (request_status_changed, engine_signals.UID_STATUS_CHANGED),
+    ):
+        entries = [entry for entry in signal.receivers if entry[0][0] == uid]
+        assert len(entries) == 1
+        receiver = entries[0][1]
+        assert callable(receiver) and receiver.__name__.startswith("publish_request_")  # a function, not a weakref
