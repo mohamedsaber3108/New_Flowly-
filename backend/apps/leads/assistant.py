@@ -126,7 +126,8 @@ def _system_prompt(language: str) -> str:
 
 
 _EMAIL_RE = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s]+")
-_NUMBER_RE = re.compile(r"\+?\d[\d\s().-]{6,}\d")  # a phone-like run of digits
+_NUMBER_RE = re.compile(r"\+?\d[\d\s().-]{6,}\d")  # a phone-like run of digits (any script: \d is Unicode)
+_ISO_DATE_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
 # Any address a visitor could follow: scheme links, "www.", protocol-relative "//host", and bare "host.tld[/path]".
 # shortcut: a missing space after a full stop ("end.Next") also looks like a host.tld and falls back to the guide;
 # that fails closed and is rare, so it is kept. Upgrade only if the guide shows up too often.
@@ -146,14 +147,22 @@ HISTORY_TURNS = 4
 HISTORY_CHARS = 500
 
 
+def mask_contact_data(text):
+    """Email addresses become "[email]" and phone-like numbers "[number]" (AI-05). `\\d` also matches Arabic-Indic
+    and Persian digits, so "+٢٠ ١٠٠ ١٢٣ ٤٥٦٧" is caught; an ISO date ("2026-12-01") is not a phone and stays."""
+    return _NUMBER_RE.sub(
+        lambda m: m.group(0) if _ISO_DATE_RE.fullmatch(m.group(0)) else "[number]", _EMAIL_RE.sub("[email]", text)
+    )
+
+
 def _redact(text):
-    """Earlier turns go to the provider with email addresses and phone-like numbers removed."""
-    return _NUMBER_RE.sub("[number]", _EMAIL_RE.sub("[email]", text))[:HISTORY_CHARS]
+    """Earlier turns go to the provider with email addresses and phone-like numbers removed, and cut short."""
+    return mask_contact_data(text)[:HISTORY_CHARS]
 
 
 def _history(history, message):
     """Only role and text of the last few turns, redacted. Never a name, email, link list or anything else the page
-    keeps next to the messages. The current message itself is sent as the visitor typed it."""
+    keeps next to the messages. The current message is masked the same way in answer() before any provider call."""
     # Only the visitor's and the assistant's turns: a "system" (or any other) role from the page is never forwarded.
     turns = [
         h
@@ -303,8 +312,11 @@ def answer(message: str, language: str, history: list) -> dict:
         logger.warning("Assistant cost cap could not be checked; the guide answers", exc_info=True)
         return fallback
     system = _system_prompt(language)
+    # AI-05: the current message is masked like the history before it leaves the server (the guide above still
+    # reads the visitor's own words, which never leave the server). The raw message is never logged.
+    outgoing = mask_contact_data(message)
     try:
-        reply = _CALLERS[name](system, message, history)
+        reply = _CALLERS[name](system, outgoing, history)
         if not reply or not reply.strip():
             raise ValueError("empty reply")
         reason = unsafe_reason(reply, system)
