@@ -35,9 +35,18 @@ class IsOwnerOrStaff(BasePermission):
 # resource:action names for the web admin's read-only staff API (FLW-ADM-01), checked on the server for every call.
 # Audit and security rules are owner only (default taken, owner may change); staff and viewer keep the rest.
 STAFF_READ_PERMISSIONS = frozenset(
-    {"leads:read", "analytics:read", "users:read", "audit:read", "security:read", "settings:read", "engines:read"}
+    {
+        "leads:read",
+        "analytics:read",
+        "users:read",
+        "audit:read",
+        "security:read",
+        "settings:read",
+        "engines:read",
+        "leads:export",  # FLW-ADM-09: server CSV export with a reason and an audit entry. Owner only.
+    }
 )
-_SHARED_READS = STAFF_READ_PERMISSIONS - {"audit:read", "security:read"}
+_SHARED_READS = STAFF_READ_PERMISSIONS - {"audit:read", "security:read", "leads:export"}
 ROLE_PERMISSIONS = {"owner": STAFF_READ_PERMISSIONS, "staff": _SHARED_READS, "viewer": _SHARED_READS}
 
 

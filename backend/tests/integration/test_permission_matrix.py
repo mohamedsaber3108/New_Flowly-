@@ -53,6 +53,8 @@ ROUTES = [
     ("staff-settings-get", "get", "/api/v1/admin/settings/", "staff_read", None),
     ("staff-engines-get", "get", "/api/v1/admin/engines/", "staff_read", None),
     ("staff-leads-post", "post", "/api/v1/admin/leads/", "staff_write", {"status": "confirmed"}),
+    # FLW-ADM-09: the CSV export is a POST that only the owner may make (leads:export); staff and viewer get 403.
+    ("staff-export-post", "post", "/api/v1/admin/leads/export/", "staff_owner_write", {"reason": "Monthly review"}),
     ("staff-team-patch", "patch", "/api/v1/admin/team/", "staff_write", {"role": "owner"}),
     ("staff-audit-delete", "delete", "/api/v1/admin/audit/", "staff_owner_write", None),
     ("v1-dashboard-get", "get", "/api/v1/dashboard/", "customer", None),
