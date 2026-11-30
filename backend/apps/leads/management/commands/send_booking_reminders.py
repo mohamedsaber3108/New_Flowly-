@@ -20,10 +20,15 @@ class Command(BaseCommand):
     def handle(self, *args, **options):
         enabled = None if not options["dry_run"] else False
         summary = reminders.run(enabled=enabled)
-        if not summary["enabled"]:
-            self.stdout.write(
-                f"Booking reminders are OFF (BOOKING_REMINDERS_ENABLED or --dry-run): would send {summary['due']}."
+        if summary["errors"]:
+            self.stdout.write(f"Skipped {summary['errors']} appointment(s) that could not be read (see the log).")
+        if not summary["sending"]:
+            why = (
+                "BOOKING_REMINDERS_ENABLED or --dry-run"
+                if not summary["enabled"]
+                else "mail is not configured (console, file or dummy backend), so nothing is marked as sent"
             )
+            self.stdout.write(f"Booking reminders are OFF ({why}): would send {summary['due']}.")
             for reference in summary["references"]:
                 self.stdout.write(f"  would remind {reference}")
             return

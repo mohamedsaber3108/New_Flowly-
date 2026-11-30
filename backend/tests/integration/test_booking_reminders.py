@@ -25,20 +25,26 @@ def _defaults(settings):
     settings.BOOKING_REMINDERS_ENABLED = False
     settings.BOOKING_REMINDER_FROM_HOURS = 20
     settings.BOOKING_REMINDER_TO_HOURS = 28
+    settings.BOOKING_REMINDER_MIN_LEAD_HOURS = 36
     settings.EMAIL_BACKEND = "django.core.mail.backends.locmem.EmailBackend"
+    settings.BOOKING_REMINDERS_ALLOW_TEST_MAIL = True
 
 
-def booking(at, *, status="confirmed", **request_fields):
+def booking(at, *, status="confirmed", booked_at=None, **request_fields):
     """An appointment that starts at the aware datetime `at` (stored as Cairo local date and time)."""
     local = at.astimezone(CAIRO)
     req = RequestFactory(kind="consultation", **request_fields)
-    return AppointmentFactory(
+    appointment = AppointmentFactory(
         request=req,
         slot=local.strftime("%Y-%m-%dT%H:%M"),
         date=local.date(),
         time=local.strftime("%H:%M"),
         status=status,
     )
+    booked = booked_at or at - timedelta(days=7)  # booked well ahead, unless a test says otherwise
+    Appointment.objects.filter(pk=appointment.pk).update(created_at=booked)
+    appointment.refresh_from_db()
+    return appointment
 
 
 def run(now=NOW, enabled=True):
@@ -58,7 +64,16 @@ def test_the_flag_is_off_by_default_in_the_settings_file():
 def test_flag_off_sends_nothing_and_reports_what_it_would_send():
     appt = booking(NOW + timedelta(hours=24))
     summary = run(enabled=None)  # follows the setting, which is off
-    assert summary == {"enabled": False, "due": 1, "sent": 0, "failed": 0, "references": [appt.request.reference]}
+    assert summary == {
+        "enabled": False,
+        "mail_live": True,
+        "sending": False,
+        "due": 1,
+        "sent": 0,
+        "failed": 0,
+        "errors": 0,
+        "references": [appt.request.reference],
+    }
     assert mail.outbox == []
     appt.refresh_from_db()
     assert appt.reminder_sent_at is None
@@ -195,3 +210,128 @@ def test_the_command_sends_when_on_and_dry_run_never_sends(settings):
     assert "sent 1" in out.getvalue() and len(mail.outbox) == 1
     call_command("send_booking_reminders", stdout=StringIO())
     assert len(mail.outbox) == 1
+
+
+# --- Reviewer round 1 (PR #37) ----------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"status": "canceled"},
+        {"status": "provisional"},
+        {"date": "2026-12-20"},
+        {"time": "18:30"},
+    ],
+)
+def test_the_claim_rechecks_the_appointment_changed_between_select_and_claim(change):
+    appt = booking(NOW + timedelta(hours=24))
+    due = reminders.due_appointments(NOW)
+    assert [a.pk for a in due] == [appt.pk]
+    Appointment.objects.filter(pk=appt.pk).update(**change)  # canceled or moved after the select
+    assert reminders.send_reminder(due[0]) is False
+    assert mail.outbox == []
+    assert Appointment.objects.get(pk=appt.pk).reminder_sent_at is None
+
+
+@pytest.mark.parametrize("change", [{"consent": False}, {"status": "canceled"}, {"status": "declined"}])
+def test_the_claim_rechecks_the_request_changed_between_select_and_claim(change):
+    appt = booking(NOW + timedelta(hours=24))
+    due = reminders.due_appointments(NOW)
+    appt.request.__class__.objects.filter(pk=appt.request.pk).update(**change)
+    assert reminders.send_reminder(due[0]) is False and mail.outbox == []
+
+
+def test_two_runs_at_once_send_exactly_one():
+    appt = booking(NOW + timedelta(hours=24))
+    first_run = reminders.due_appointments(NOW)
+    second_run = reminders.due_appointments(NOW)  # both selected it before either claimed
+    assert reminders.send_reminder(first_run[0]) is True
+    assert reminders.send_reminder(second_run[0]) is False
+    assert len(mail.outbox) == 1
+    assert Appointment.objects.get(pk=appt.pk).reminder_sent_at is not None
+
+
+def test_an_exception_after_the_claim_undoes_it_and_logs_only_the_class_name(monkeypatch, caplog):
+    appt = booking(NOW + timedelta(hours=24), email="boom.case@example.test", name="Private Person")
+
+    def boom(*args, **kwargs):
+        raise RuntimeError("smtp said no to boom.case@example.test")
+
+    monkeypatch.setattr(reminders, "send_template_email", boom)
+    with caplog.at_level(logging.WARNING, logger="flowly.reminders"):
+        summary = run()
+    assert summary["failed"] == 1 and summary["sent"] == 0
+    assert Appointment.objects.get(pk=appt.pk).reminder_sent_at is None  # claim undone
+    assert "RuntimeError" in caplog.text
+    assert "boom.case@example.test" not in caplog.text and "Private Person" not in caplog.text
+    monkeypatch.undo()
+    assert run()["sent"] == 1  # a later run sends it
+
+
+@pytest.mark.parametrize(
+    "backend",
+    [
+        "django.core.mail.backends.console.EmailBackend",
+        "django.core.mail.backends.filebased.EmailBackend",
+        "django.core.mail.backends.dummy.EmailBackend",
+    ],
+)
+def test_mail_that_is_not_really_sent_is_treated_like_the_flag_off(settings, backend):
+    settings.EMAIL_BACKEND = backend
+    appt = booking(NOW + timedelta(hours=24))
+    summary = run(enabled=True)
+    assert summary["enabled"] is True and summary["mail_live"] is False and summary["sending"] is False
+    assert summary["due"] == 1 and summary["sent"] == 0
+    assert Appointment.objects.get(pk=appt.pk).reminder_sent_at is None  # never marked as sent
+
+
+def test_locmem_counts_as_not_live_without_the_test_only_setting(settings):
+    settings.BOOKING_REMINDERS_ALLOW_TEST_MAIL = False
+    booking(NOW + timedelta(hours=24))
+    summary = run(enabled=True)
+    assert summary["mail_live"] is False and summary["sent"] == 0 and mail.outbox == []
+
+
+def test_the_command_says_why_when_mail_is_not_live(settings):
+    settings.BOOKING_REMINDERS_ENABLED = True
+    settings.EMAIL_BACKEND = "django.core.mail.backends.console.EmailBackend"
+    booking(timezone.now() + timedelta(hours=24))
+    out = StringIO()
+    call_command("send_booking_reminders", stdout=out)
+    assert "mail is not configured" in out.getvalue() and "would send 1" in out.getvalue()
+
+
+@pytest.mark.parametrize("bad_time", ["25:99", "ab:cd", "10"])
+def test_one_bad_row_is_skipped_counted_and_the_run_goes_on(bad_time, caplog):
+    good = booking(NOW + timedelta(hours=24))
+    bad = booking(NOW + timedelta(hours=25))
+    Appointment.objects.filter(pk=bad.pk).update(time=bad_time)
+    with caplog.at_level(logging.WARNING, logger="flowly.reminders"):
+        summary = run()
+    assert summary["errors"] == 1 and summary["sent"] == 1
+    assert [m.to[0] for m in mail.outbox] == [good.request.email]
+    assert "booking_reminder_skipped error=ValueError" in caplog.text
+
+
+def test_a_missing_language_falls_back_to_english():
+    appt = booking(NOW + timedelta(hours=24), language="")
+    assert run()["sent"] == 1
+    assert mail.outbox[0].subject == f"Reminder: your Flowly consultation {appt.request.reference}"
+
+
+def test_short_notice_bookings_get_no_reminder():
+    start = NOW + timedelta(hours=24)
+    late = booking(start, booked_at=start - timedelta(hours=30))  # booked 30 h before: under 36 h
+    edge = booking(NOW + timedelta(hours=25), booked_at=NOW + timedelta(hours=25) - timedelta(hours=36))  # exactly 36
+    early = booking(NOW + timedelta(hours=26), booked_at=NOW + timedelta(hours=26) - timedelta(hours=48))
+    due = {a.pk for a in reminders.due_appointments(NOW)}
+    assert late.pk not in due
+    assert due == {edge.pk, early.pk}
+
+
+def test_the_short_notice_rule_follows_its_setting(settings):
+    settings.BOOKING_REMINDER_MIN_LEAD_HOURS = 24
+    start = NOW + timedelta(hours=24)
+    appt = booking(start, booked_at=start - timedelta(hours=30))
+    assert [a.pk for a in reminders.due_appointments(NOW)] == [appt.pk]

@@ -256,6 +256,9 @@ AUDIT_EXPORT_DIR = config("AUDIT_EXPORT_DIR", default=str(BASE_DIR / "audit_expo
 BOOKING_REMINDERS_ENABLED = config("BOOKING_REMINDERS_ENABLED", default=False, cast=bool)
 BOOKING_REMINDER_FROM_HOURS = config("BOOKING_REMINDER_FROM_HOURS", default=20, cast=int)
 BOOKING_REMINDER_TO_HOURS = config("BOOKING_REMINDER_TO_HOURS", default=28, cast=int)
+# Short notice: an appointment booked less than this many hours before it starts gets no reminder (its booking
+# receipt went out shortly before). Default taken: 36 hours; the owner may change it.
+BOOKING_REMINDER_MIN_LEAD_HOURS = config("BOOKING_REMINDER_MIN_LEAD_HOURS", default=36, cast=int)
 # The shared ADMIN_TOKEN is ignored (401) unless this is True. Default off: team members sign in with a named account.
 ALLOW_SHARED_ADMIN_TOKEN = config("ALLOW_SHARED_ADMIN_TOKEN", default=False, cast=bool)
 
