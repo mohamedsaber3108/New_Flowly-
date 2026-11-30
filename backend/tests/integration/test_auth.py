@@ -72,7 +72,9 @@ def test_login_blocked_until_email_verified_then_works(api):
     r = api.post(f"{V1}/auth/login/", {"email": NEW["email"], "password": PASSWORD}, format="json")
     body = assert_envelope(r, True)
     assert r.status_code == 200
-    assert {"access", "refresh", "user"} <= set(body["data"])
+    # FLW-SEC-01: the session is in httpOnly cookies, the body carries no token
+    assert body["data"]["session"] == "cookie" and not {"access", "refresh"} & set(body["data"])
+    assert r.cookies["flowly_customer_access"].value and r.cookies["flowly_customer_refresh"].value
     assert body["data"]["user"]["email_verified"] is True
 
 
@@ -368,12 +370,14 @@ def test_google_rejects_wrong_audience_unverified_email_and_bad_state(api):
     assert api.post(f"{V1}/auth/social/google/callback/", {}, format="json").status_code == 400
 
 
-def test_google_browser_callback_redirects_with_tokens_in_fragment(api):
+def test_google_browser_callback_sets_cookies_and_puts_no_token_in_the_address(api):
     state = api.get(f"{V1}/auth/social/google/").json()["data"]["state"]
     p1, p2 = fake_google(CLAIMS)
     with p1, p2:
         r = api.get(f"{V1}/auth/social/google/callback/", {"code": "abc", "state": state})
-    assert r.status_code == 302 and "/account/#access=" in r["Location"]
+    assert r.status_code == 302 and r["Location"].endswith("/account/#session=cookie")  # FLW-SEC-01
+    assert "access=" not in r["Location"] and "refresh=" not in r["Location"]
+    assert r.cookies["flowly_customer_access"]["httponly"] and r.cookies["flowly_customer_refresh"]["httponly"]
     assert api.get(f"{V1}/auth/social/google/callback/").status_code == 302  # missing code -> error redirect
 
 

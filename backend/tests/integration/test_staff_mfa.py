@@ -262,7 +262,8 @@ def test_google_sign_in_still_works_for_customers(require):
     customer = UserFactory()
     with mock.patch("apps.accounts.services.google_sign_in", return_value=customer):
         response = APIClient().post(f"{V1}/auth/social/google/callback/", {"id_token": "x"}, format="json")
-    assert response.status_code == 200 and response.json()["data"]["access"]
+    assert response.status_code == 200 and response.json()["data"]["session"] == "cookie"
+    assert response.cookies["flowly_customer_access"].value and "access" not in response.json()["data"]
 
 
 # --- lockout: 5 failures in 15 minutes lock 15 minutes, on every entrance, counted together ---------------------------
@@ -542,8 +543,8 @@ def test_a_refresh_token_from_a_code_sign_in_keeps_working_and_rotation_keeps_th
 
 
 def test_customers_refresh_tokens_are_not_affected_by_the_rule(require):
-    tokens = api_login(UserFactory().email).json()["data"]
-    assert refresh_with(tokens["refresh"]).status_code == 200
+    refresh = api_login(UserFactory().email).cookies["flowly_customer_refresh"].value
+    assert refresh_with(refresh).status_code == 200
 
 
 def test_the_shared_admin_key_is_refused_while_mfa_is_required_even_if_it_is_allowed(settings):

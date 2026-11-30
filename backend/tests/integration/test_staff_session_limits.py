@@ -12,7 +12,7 @@ from rest_framework.test import APIClient
 from rest_framework_simplejwt.tokens import AccessToken, RefreshToken
 
 from apps.accounts import services, session_limits
-from apps.accounts.session_cookie import ACCESS_COOKIE, REFRESH_COOKIE
+from apps.accounts.session_cookie import ACCESS_COOKIE, CUSTOMER_ACCESS_COOKIE, CUSTOMER_REFRESH_COOKIE, REFRESH_COOKIE
 from tests.factories import PASSWORD, StaffFactory, UserFactory
 
 pytestmark = pytest.mark.django_db
@@ -68,8 +68,9 @@ def test_a_team_sign_in_puts_the_session_claims_in_both_tokens_and_customers_get
         AccessToken(response.cookies[ACCESS_COOKIE].value),
     ):
         assert abs(token["auth_time"] - clock.now) < 5 and len(token["sid"]) == 32
-    customer = sign_in(browser(), UserFactory()).json()["data"]
-    assert "auth_time" not in AccessToken(customer["access"]) and "sid" not in RefreshToken(customer["refresh"])
+    customer = sign_in(browser(), UserFactory()).cookies
+    assert "auth_time" not in AccessToken(customer[CUSTOMER_ACCESS_COOKIE].value)
+    assert "sid" not in RefreshToken(customer[CUSTOMER_REFRESH_COOKIE].value)
 
 
 def test_activity_keeps_a_session_alive_past_thirty_minutes_in_all(clock):
@@ -159,11 +160,12 @@ def test_a_team_token_without_the_session_claims_is_refused_as_expired():
 
 def test_customers_are_not_limited_by_the_clock(clock):
     customer = UserFactory()
-    tokens = sign_in(browser(), customer).json()["data"]
+    cookies = sign_in(browser(), customer).cookies
+    access, refresh = cookies[CUSTOMER_ACCESS_COOKIE].value, cookies[CUSTOMER_REFRESH_COOKIE].value
     clock.move(10 * HOUR)
     api = APIClient()
-    assert api.post(f"{V1}/auth/token/refresh/", {"refresh": tokens["refresh"]}, format="json").status_code == 200
-    assert api.get(f"{V1}/users/me/", HTTP_AUTHORIZATION=f"Bearer {tokens['access']}").status_code == 200
+    assert api.post(f"{V1}/auth/token/refresh/", {"refresh": refresh}, format="json").status_code == 200
+    assert api.get(f"{V1}/users/me/", HTTP_AUTHORIZATION=f"Bearer {access}").status_code == 200
 
 
 def test_a_bearer_token_of_a_team_session_is_limited_too_when_bearer_is_allowed(clock, settings):
