@@ -11,11 +11,15 @@ import UsamLogo from './UsamLogo';
 export function Flowmark({className=''}:{className?:string}){return <svg className={className} viewBox="0 0 40 40" fill="none" aria-hidden="true"><path d="M6 24C6 14 14 6 24 6H33V15H24C19 15 15 19 15 24V33H6V24Z" fill="currentColor"/><path d="M18 34C18 25 25 18 34 18V27C30 27 27 30 27 34H18Z" fill="currentColor"/></svg>}
 const iconMap:Record<string,React.ElementType>={ai:Sparkles,operations:Layers3,growth:BarChart3,creative:Mic,engineering:Code2,government:Landmark,industry:Building2,whitelabel:Globe2};
 function Icon({id,size=22}:{id:string;size?:number}){const I=iconMap[id]||Layers3;return <I size={size} strokeWidth={1.5}/>}
+// The first render already uses the visitor's language: the same source as /lang-boot.js (localStorage
+// "flowly-language"), so an Arabic visitor never gets an English, left-to-right frame. On the server there is no
+// storage: English, as before.
+export function bootLanguage():0|1{try{return typeof window!=='undefined'&&localStorage.getItem('flowly-language')==='ar'?1:0;}catch{return 0;}}
 export default function FlowlyApp({initialPath='/'}:{initialPath?:string}){
- const [lang,setLang]=useState(0),[dark,setDark]=useState(false),[mobile,setMobile]=useState(false),[mega,setMega]=useState(false),[active,setActive]=useState(0),[faq,setFaq]=useState<number|null>(0),[filter,setFilter]=useState('all'),[query,setQuery]=useState(''),[showIntro,setShowIntro]=useState(false);
+ const [lang,setLang]=useState<number>(bootLanguage),[dark,setDark]=useState(false),[mobile,setMobile]=useState(false),[mega,setMega]=useState(false),[active,setActive]=useState(0),[faq,setFaq]=useState<number|null>(0),[filter,setFilter]=useState('all'),[query,setQuery]=useState(''),[showIntro,setShowIntro]=useState(false);
  const t=(v:readonly string[])=>v[lang];const path=initialPath.replace(/\/$/,'')||'/';const isAdmin=path==='/admin'||(path.startsWith('/admin/')&&path!=='/admin/classic');
  useEffect(()=>{if(isAdmin)return;document.documentElement.lang=lang?'ar':'en';document.documentElement.dir=lang?'rtl':'ltr';document.documentElement.dataset.theme=dark?'dark':'light';},[lang,dark]);
- useEffect(()=>{try{setLang(localStorage.getItem('flowly-language')==='ar'?1:0);setDark(localStorage.getItem('flowly-theme')==='dark');}catch{} const p=new URLSearchParams(location.search);if(p.get('group'))setFilter(p.get('group')!);const onPop=()=>setFilter(new URLSearchParams(location.search).get('group')||'all');window.addEventListener('popstate',onPop);return()=>window.removeEventListener('popstate',onPop);},[]);
+ useEffect(()=>{try{setDark(localStorage.getItem('flowly-theme')==='dark');}catch{} const p=new URLSearchParams(location.search);if(p.get('group'))setFilter(p.get('group')!);const onPop=()=>setFilter(new URLSearchParams(location.search).get('group')||'all');window.addEventListener('popstate',onPop);return()=>window.removeEventListener('popstate',onPop);},[]);
  // The service filter is part of the address: each change is a history entry, so Back returns to the previous filter.
  const chooseFilter=(id:string)=>{if(id===filter)return;setFilter(id);history.pushState(null,'',id==='all'?'/services':'/services?group='+id);};
  useEffect(()=>{function onKey(e:KeyboardEvent){if(e.key==='Escape'){setMega(false);setMobile(false);setShowIntro(false);}} document.addEventListener('keydown',onKey);return()=>document.removeEventListener('keydown',onKey);},[]);
