@@ -168,8 +168,10 @@ def test_leads_list_has_pipeline_fields_and_pagination():
         ("source=google", {"Alpha", "Bravo"}),
         ("source=direct", {"Charlie"}),
         ("follow_up_due=true", {"Charlie"}),
-        ("stale=true", {"Delta"}),  # Bravo is old too, but declined (closed)
-        ("stale=false", {"Alpha", "Bravo", "Charlie"}),
+        # Shared stale rule (FLW-ADM-12): Delta is old but won, Bravo is old but declined. Positive cases for this
+        # filter are in test_stale_leads.py (the filter, the KPI card and the stale list give the same count).
+        ("stale=true", set()),
+        ("stale=false", {"Alpha", "Bravo", "Charlie", "Delta"}),
         ("replied=false", {"Charlie"}),
         ("search=Brav", {"Bravo"}),
     ],
@@ -209,7 +211,8 @@ def test_kpi_numbers_on_fixed_data():
         50,
     )
     assert rates["newsletter"]["rate"] == 100 and rates["direct"]["rate"] is None  # undecided is None, not 0
-    assert body["stale"]["count"] == 1 and body["stale"]["days"] == 7  # Delta; Bravo is declined (closed)
+    # FLW-ADM-12 shared stale rule: Delta is idle 20 days but won (quote accepted), Bravo is declined: none is stale.
+    assert body["stale"]["count"] == 0 and body["stale"]["days"] == 7
     for key in ("requests_per_stage", "time_to_first_reply", "win_rate_by_source", "stale"):
         assert body[key]["definition"] and body[key]["period"] and body[key]["as_of"]
 
@@ -232,7 +235,7 @@ def test_a_failed_kpi_query_sets_an_error_flag_and_never_returns_zero(monkeypatc
     assert body["error"] is True
     reply = body["time_to_first_reply"]
     assert reply["error"] is True and "median_hours" not in reply and "replied" not in reply and "waiting" not in reply
-    assert body["stale"]["error"] is False and body["stale"]["count"] == 1  # the others still answer
+    assert body["stale"]["error"] is False and body["stale"]["count"] == 0  # the others still answer
     assert "leak.check@example.test" not in caplog.text and "RuntimeError" in caplog.text  # class name only
 
 

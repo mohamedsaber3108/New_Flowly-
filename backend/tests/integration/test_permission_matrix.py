@@ -45,6 +45,7 @@ ROUTES = [
     ("v1-stats-get", "get", "/api/v1/admin/stats/", "team_read", None),
     # FLW-ADM-01: the read-only staff API for the web admin. Viewer reads; a write method is never allowed.
     ("staff-leads-get", "get", "/api/v1/admin/leads/", "staff_read", None),
+    ("staff-stale-get", "get", "/api/v1/admin/leads/stale/", "staff_read", None),  # FLW-ADM-12
     ("staff-lead-detail-get", "get", "/api/v1/admin/leads/{ref}/", "staff_read", None),
     ("staff-kpis-get", "get", "/api/v1/admin/kpis/", "staff_read", None),
     ("staff-team-get", "get", "/api/v1/admin/team/", "staff_read", None),

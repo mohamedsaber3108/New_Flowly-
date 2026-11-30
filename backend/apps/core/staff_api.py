@@ -25,6 +25,7 @@ from rest_framework.views import APIView
 
 from apps.audit.models import AuditEntry
 from apps.core.permissions import READ_ROLES, StaffReadPermission
+from apps.core.stale import CLOSED_STATUSES, STALE_DAYS, STALE_DEFINITION, stale_leads
 from apps.core.utils import mail_mode
 from apps.engines.registry import EngineRegistry
 from apps.leads import pipeline, site_settings
@@ -36,8 +37,7 @@ from apps.security.models import MfaDevice
 logger = logging.getLogger(__name__)
 User = get_user_model()
 
-CLOSED_STATUSES = ("completed", "declined", "canceled")
-STALE_DAYS = 7  # default taken: an open request nobody touched for 7 days is "stale"; the owner may change it
+# CLOSED_STATUSES and STALE_DAYS now live in apps.core.stale (one stale rule for the KPI, the filter and the list).
 
 
 class StaffReadView:
@@ -94,8 +94,8 @@ class LeadFilter(filters.FilterSet):
         return due if value else queryset.exclude(pk__in=due.values("pk"))
 
     def filter_stale(self, queryset, name, value):
-        stale = _open(queryset).filter(updated_at__lt=timezone.now() - timedelta(days=STALE_DAYS))
-        return stale if value else queryset.exclude(pk__in=stale.values("pk"))
+        stale = stale_leads().values("pk")  # the one shared rule (apps.core.stale)
+        return queryset.filter(pk__in=stale) if value else queryset.exclude(pk__in=stale)
 
 
 class LeadSerializer(TeamRequestSerializer):
@@ -196,8 +196,7 @@ class KpiView(StaffReadView, APIView):
             return {"sources": pipeline.win_rate_by_source()}
 
         def stale():
-            cutoff = now - timedelta(days=STALE_DAYS)
-            return {"count": _open(Request.objects.all()).filter(updated_at__lt=cutoff).count(), "days": STALE_DAYS}
+            return {"count": stale_leads(now=now).count(), "days": STALE_DAYS}  # same rule as the stale list
 
         return Response(
             _wrap(
@@ -225,7 +224,7 @@ class KpiView(StaffReadView, APIView):
                 ),
                 stale=_section(
                     stale,
-                    definition=f"Open requests (not completed, declined, canceled) unchanged for {STALE_DAYS} days.",
+                    definition=STALE_DEFINITION.format(days=STALE_DAYS),
                     period="now",
                     as_of=as_of,
                 ),
