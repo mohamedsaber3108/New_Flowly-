@@ -4,7 +4,8 @@
 import React,{useState} from 'react';
 import {Boundary,Empty,Forbidden,Notice,PageFrame,Pager,Part,Query,Skeleton,go,useApi,when,type Ctx} from './frame';
 import {quoteAr,roleAr,statusAr,statuses} from './labels';
-import LeadsTable,{safeOrdering,type Lead} from './LeadsTable';
+import LeadsTable,{DEFAULT_ORDERING,safeOrdering,type Lead} from './LeadsTable';
+import LeadsLanes from './LeadsLanes';
 export {Overview} from './kpi';
 
 type Page<T>={count:number;page:number;total_pages:number;results:T[]};
@@ -35,16 +36,19 @@ function Card({ctx,title,sec,children}:{ctx:Ctx;title:string;sec:Sec|undefined|n
 // --- Leads ---------------------------------------------------------------------------------------------------------
 type LegacyRow=Lead&{details:string;kind:string;audience:string;internal_note:string;date:string|null;time:string|null};
 type Detail={reference:string;kind:string;audience:string;name:string;email:string;organization:string;details:Record<string,unknown>;status:string;internal_note:string;created_at:string;assigned_to:string|null;appointment:{date:string;time:string;status:string}|null;events:{event_type:string;status:string|null;actor:string|null;created_at:string}[]};
-const PAGE=20;
+const PAGE=20,LANE_ROWS=100;
 export function Leads({ctx}:{ctx:Ctx}){
  const {t,search}=ctx;
  const page=Math.max(1,Number(search.get('page'))||1);
  // The free-text search can hold an email or a phone number, so it stays in state and never goes in the URL.
  const [q,setQ]=useState('');
  const status=search.get('status')||'',quote=search.get('quote_status')||'',ordering=safeOrdering(search.get('ordering')),ref=search.get('ref')||'';
- const url='/api/v1/admin/leads/?'+qs({search:q,status,quote_status:quote,ordering,page:String(page),page_size:String(PAGE)});
+ // Lanes show the newest LANE_ROWS requests of the same list (the server caps a page at 100), always newest first whatever
+ // the table is sorted by, so the "newest N of M" note is true. The table pages by PAGE and keeps the URL ordering.
+ const lanes=search.get('view')==='lanes';
+ const url='/api/v1/admin/leads/?'+qs({search:q,status,quote_status:quote,ordering:lanes?DEFAULT_ORDERING:ordering,page:lanes?'1':String(page),page_size:String(lanes?LANE_ROWS:PAGE)});
  // Until the new list route is deployed (404), fall back to the list the old console used, filtered here in the browser.
- const legacy=async():Promise<Page<Lead>|null>=>{const r=await ctx.authed('/api/admin/requests');if(!r.ok)return null;const d=await r.json() as {requests:LegacyRow[]};const all=d.requests.filter(x=>(!status||x.status===status)&&(!q||[x.reference,x.name,x.organization,x.email,x.kind].join(' ').toLowerCase().includes(q.toLowerCase())));return {count:all.length,page,total_pages:Math.max(1,Math.ceil(all.length/PAGE)),results:all.slice((page-1)*PAGE,page*PAGE)};};
+ const size=lanes?LANE_ROWS:PAGE;const legacy=async():Promise<Page<Lead>|null>=>{const r=await ctx.authed('/api/admin/requests');if(!r.ok)return null;const d=await r.json() as {requests:LegacyRow[]};const all=d.requests.filter(x=>(!status||x.status===status)&&(!q||[x.reference,x.name,x.organization,x.email,x.kind].join(' ').toLowerCase().includes(q.toLowerCase())));return {count:all.length,page,total_pages:Math.max(1,Math.ceil(all.length/size)),results:all.slice((page-1)*size,page*size)};};
  const [api,retry]=useApi<Page<Lead>>(ctx.authed,url,t,legacy);
  const readOnly=ctx.role==='viewer';
  return <PageFrame ctx={ctx} title={t('Leads','الطلبات')} crumbs={[{label:'Flowly',href:'/admin'},{label:t('Leads','الطلبات')}]} actions={<button className="adm-btn" onClick={retry}>{t('Refresh','تحديث')}</button>}>
@@ -55,7 +59,13 @@ export function Leads({ctx}:{ctx:Ctx}){
   </Filters>
   <div className={'adm-split'+(ref?' has-detail':'')}>
    <div>
-    <Query api={api} ctx={ctx} retry={retry}>{d=><>
+    <div className="adm-toolbar has-toggle">
+     <div className="adm-viewtoggle" role="group" aria-label={t('View','العرض')}>
+      <button type="button" aria-pressed={!lanes} onClick={()=>{if(lanes)ctx.setParams({view:null});}}>{t('Table','جدول')}</button>
+      <button type="button" aria-pressed={lanes} onClick={()=>{if(!lanes)ctx.setParams({view:'lanes',page:null});}}>{t('Lanes','مسارات')}</button>
+     </div>
+    </div>
+    <Query api={api} ctx={ctx} retry={retry}>{d=>lanes?<LeadsLanes ctx={ctx} rows={d.results} total={d.count} activeRef={ref}/>:<>
      <LeadsTable ctx={ctx} rows={d.results} ordering={ordering} activeRef={ref}/>
      <Pager ctx={ctx} page={d.page} pages={d.total_pages} count={d.count}/>
     </>}</Query>
