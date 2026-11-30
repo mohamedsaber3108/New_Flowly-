@@ -19,7 +19,7 @@ const SECTIONS:Section[]=[
  {id:'security',path:'/admin/security',icon:ShieldCheck,roles:['owner'],en:'Security',ar:'الأمان',render:c=><Security ctx={c}/>},
  {id:'settings',path:'/admin/settings',icon:Settings,roles:ALL,en:'Settings',ar:'الإعدادات',render:c=><SettingsPage ctx={c}/>},
  {id:'engines',path:'/admin/engines',icon:Cpu,roles:ALL,en:'Engines',ar:'المحرّكات',render:c=><EnginesPage ctx={c}/>},
- {id:'ai',path:'/admin/ai',icon:Bot,roles:ALL,en:'AI',ar:'الذكاء الاصطناعي',render:c=><AiPage ctx={c}/>},
+ {id:'ai',path:'/admin/ai',icon:Bot,roles:['owner'],en:'AI',ar:'الذكاء الاصطناعي',render:c=><AiPage ctx={c}/>},
 ];
 const REFERENCE=/^FLW-\d{8}-[A-Z0-9]{8}$/i;
 const norm=(p:string)=>p.replace(/\/$/,'')||'/';

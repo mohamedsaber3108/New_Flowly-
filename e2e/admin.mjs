@@ -80,9 +80,16 @@ const server = http.createServer(async (req, res) => {
   if (url.pathname.startsWith('/api/')) {
     if (!cookie) return send(401, {success: false, message: 'Sign in.', errors: null});
     if (url.pathname === '/api/v1/admin/leads/' && fail.has('delay-leads')) await new Promise(r => setTimeout(r, 900));
-    // slow answer for the unfiltered list only: the older request finishes after the newer one
-    if (url.pathname === '/api/v1/admin/leads/' && fail.has('slow-unfiltered-leads') && !url.searchParams.get('status')) await new Promise(r => setTimeout(r, 1500));
     const r = api(req, url, cookie);
+    // Slow BODY for the unfiltered list only: the headers go out at once and the JSON body is held back 1.5 s, so the
+    // older request finishes (r.json() resolves) after the newer one. A guard that only checks before r.json() fails here.
+    if (r && url.pathname === '/api/v1/admin/leads/' && fail.has('slow-unfiltered-leads') && !url.searchParams.get('status')) {
+      const text = JSON.stringify(r.body), cut = Math.floor(text.length / 2);
+      res.writeHead(r.status, {'Content-Type': 'application/json', 'X-Request-ID': 'req-slow-body'});
+      res.flushHeaders(); res.write(text.slice(0, cut));
+      await new Promise(done => setTimeout(done, 1500));
+      return res.end(text.slice(cut));
+    }
     return r ? send(r.status, r.body) : send(404, {success: false, message: 'Not found.', errors: null});
   }
   const file = path.join(dist, path.normalize(url.pathname));
@@ -210,7 +217,7 @@ for (const lang of ['en', 'ar']) {
 
   await journey('viewer sees fewer sections and cannot open a hidden one', lang, async page => {
     await signIn(page, 'viewer@example.test');
-    assert.deepEqual(await navLinks(page).evaluateAll(as => as.map(a => a.getAttribute('href'))), ['/admin', '/admin/leads', '/admin/team', '/admin/settings', '/admin/engines', '/admin/ai'], 'viewer: the same reads as the server gives (permissions.py): no audit, no security');
+    assert.deepEqual(await navLinks(page).evaluateAll(as => as.map(a => a.getAttribute('href'))), ['/admin', '/admin/leads', '/admin/team', '/admin/settings', '/admin/engines'], 'viewer: the same reads as the server gives (permissions.py): no audit, no security');
     for (const hidden of ['/admin/audit', '/admin/security']) {
       await page.goto(BASE + hidden, {waitUntil: 'networkidle'});
       await page.waitForSelector('.adm-notice');
@@ -227,7 +234,7 @@ for (const lang of ['en', 'ar']) {
 
   await journey('staff: no Audit, Security; has Team, Settings and Engines', lang, async page => {
     await signIn(page, 'staff@example.test');
-    assert.deepEqual(await navLinks(page).evaluateAll(as => as.map(a => a.getAttribute('href'))), ['/admin', '/admin/leads', '/admin/team', '/admin/settings', '/admin/engines', '/admin/ai']);
+    assert.deepEqual(await navLinks(page).evaluateAll(as => as.map(a => a.getAttribute('href'))), ['/admin', '/admin/leads', '/admin/team', '/admin/settings', '/admin/engines']); // no AI link: no server rule for it yet, owner only
     await page.goto(BASE + '/admin/security', {waitUntil: 'networkidle'});
     await page.waitForSelector('.adm-notice');
     assert.equal(await page.locator('.adm-card').count(), 0, 'no security data for staff');
