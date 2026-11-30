@@ -394,20 +394,24 @@ def test_settings_show_stored_values_and_upcoming_blocked_days():
 def test_engines_follow_the_contract_shape():
     body = data(viewer_client().get(f"{BASE}engines/"))
     assert body["error"] is False and body["generated_at"]
-    assert {e["name"] for e in body["engines"]} >= {"intake", "booking", "assistant", "mail"}
+    assert {e["name"] for e in body["engines"]} >= {"leads", "audit", "analytics"}  # the engine registry (apps/engines)
     for engine in body["engines"]:
         assert set(engine) == {"name", "description", "version", "enabled", "health", "subscribed_events"}
         assert set(engine["health"]) == {"last_ok_at", "last_error"}
         assert engine["health"]["last_ok_at"] and engine["health"]["last_error"] is None
 
 
-def test_engines_report_a_broken_backend_as_unhealthy_not_ok(monkeypatch):
-    from apps.core import modules
+def test_engines_report_a_broken_probe_as_unhealthy_not_ok(monkeypatch):
+    from apps.engines import builtin
 
-    monkeypatch.setattr(modules, "_database", lambda: (False, "database error: OperationalError"))
+    def boom(self):
+        raise RuntimeError("db down")
+
+    monkeypatch.setattr(builtin.LeadsEngine, "check", boom)
     body = data(viewer_client().get(f"{BASE}engines/"))
-    intake = next(e for e in body["engines"] if e["name"] == "intake")
-    assert intake["health"] == {"last_ok_at": None, "last_error": "database error: OperationalError"}
+    rows = {e["name"]: e for e in body["engines"]}
+    assert rows["leads"]["health"]["last_error"] == "RuntimeError"  # class name only; last_ok_at may hold an earlier ok
+    assert rows["audit"]["health"]["last_error"] is None
 
 
 # --- Reviewer round 1 (PR 27) -------------------------------------------------------------------------------------

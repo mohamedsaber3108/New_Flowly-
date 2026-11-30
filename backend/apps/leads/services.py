@@ -15,6 +15,7 @@ from apps.audit import service as audit
 from apps.core.utils import send_template_email
 
 from .models import Appointment, Request, RequestEvent
+from .signals import request_created, request_status_changed
 
 logger = logging.getLogger(__name__)
 
@@ -99,7 +100,7 @@ def create_request(data: dict, user=None):
         if existing:  # lost a race with a retry of the same request
             return existing, existing.appointments.order_by("-pk").first()
         raise
-    notify_new_request(req, appointment)
+    request_created.send(sender=Request, req=req, appointment=appointment)  # the notifications engine sends the mail
     return req, appointment
 
 
@@ -244,7 +245,7 @@ def update_request(
     except IntegrityError:
         raise SlotTaken()
     if status is not None and status != previous_status:
-        send_status_email(req)
+        request_status_changed.send(sender=Request, req=req)  # the notifications engine emails the customer
     return req
 
 
