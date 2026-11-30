@@ -78,7 +78,7 @@ class LoginView(_Public):
 
     @extend_schema(
         tags=AUTH,
-        summary="Login with email and password; returns a JWT pair",
+        summary="Login with email and password; sets the session in httpOnly cookies (no token in the body)",
         responses={200: OpenApiTypes.OBJECT, 401: OpenApiTypes.OBJECT, 403: OpenApiTypes.OBJECT},
     )
     def post(self, request):
@@ -123,19 +123,11 @@ class LoginView(_Public):
             user, mfa=second_factor_proven, team_session=session_cookie.is_staff_session(user)
         )
         user_data = UserSerializer(user, context={"request": request}).data
-        if session_cookie.is_staff_session(user):  # FL-22: staff get cookies, and the body carries no token
-            response = Response(
-                {
-                    "message": "Signed in.",
-                    "data": {
-                        "session": "cookie",
-                        "session_seconds": settings.STAFF_SESSION_IDLE_SECONDS,
-                        "user": user_data,
-                    },
-                }
-            )
-            return session_cookie.set_staff_session(response, request, tokens)
-        return Response({"message": "Signed in.", "data": {**tokens, "user": user_data}})
+        # FL-22 (staff) and FLW-SEC-01 (customers): everyone gets httpOnly cookies, and the body carries no token.
+        data = {"session": "cookie", "user": user_data}
+        if session_cookie.is_staff_session(user):
+            data["session_seconds"] = settings.STAFF_SESSION_IDLE_SECONDS
+        return session_cookie.set_session(Response({"message": "Signed in.", "data": data}), request, tokens, user)
 
 
 class LogoutView(GenericAPIView):
@@ -151,7 +143,7 @@ class LogoutView(GenericAPIView):
 
     @extend_schema(tags=AUTH, summary="Invalidate a refresh token", responses={200: OpenApiTypes.OBJECT})
     def post(self, request):
-        cookie_refresh = request.COOKIES.get(session_cookie.REFRESH_COOKIE)
+        cookie_refresh, _ = session_cookie.refresh_cookie(request)  # staff or customer cookie
         if cookie_refresh and not (isinstance(request.data, dict) and request.data.get("refresh")):
             session_cookie.enforce_csrf(request)
             try:
@@ -170,6 +162,16 @@ class LogoutView(GenericAPIView):
         return session_cookie.clear_staff_session(Response({"message": "Signed out.", "data": None}))
 
 
+def _token_owner(raw_refresh):
+    """The account a refresh token belongs to, read only (nothing is consumed or rotated). None when invalid."""
+    from django.contrib.auth import get_user_model
+
+    try:
+        return get_user_model().objects.filter(pk=RefreshToken(raw_refresh).get("user_id")).first()
+    except TokenError:
+        return None
+
+
 class RefreshView(TokenRefreshView):
     authentication_classes: list = []
     permission_classes = [AllowAny]
@@ -180,11 +182,17 @@ class RefreshView(TokenRefreshView):
 
     @extend_schema(tags=AUTH, summary="Exchange a refresh token for a new access token")
     def post(self, request, *args, **kwargs):
-        cookie_refresh = request.COOKIES.get(session_cookie.REFRESH_COOKIE)
+        cookie_refresh, staff_cookie = session_cookie.refresh_cookie(request)
         if cookie_refresh and not (isinstance(request.data, dict) and request.data.get("refresh")):
-            # A staff browser session: the same rules as the token refresh (including the "mfa" claim check), then
-            # the rotated pair goes back into cookies and the body carries no token.
+            # A browser session (staff or customer): the same rules as the token refresh (including the "mfa" claim
+            # check), then the rotated pair goes back into the same kind of cookies and the body carries no token.
             session_cookie.enforce_csrf(request)
+            if not staff_cookie:  # read only, nothing rotated yet: a team token never moves through this cookie
+                owner = _token_owner(cookie_refresh)
+                if owner is not None and session_cookie.is_staff_session(owner):
+                    return session_cookie.clear_staff_session(
+                        envelope("Team accounts sign in with the team session.", {"code": "staff_in_customer"}, 401)
+                    )
             serializer = self.get_serializer(data={"refresh": cookie_refresh})
             try:
                 serializer.is_valid(raise_exception=True)
@@ -194,13 +202,16 @@ class RefreshView(TokenRefreshView):
                 "access": serializer.validated_data["access"],
                 "refresh": serializer.validated_data.get("refresh", cookie_refresh),
             }
-            response = Response(
-                {
-                    "message": "Session refreshed.",
-                    "data": {"session": "cookie", "session_seconds": settings.STAFF_SESSION_IDLE_SECONDS},
-                }
-            )
-            return session_cookie.set_staff_session(response, request, tokens)
+            if staff_cookie:
+                response = Response(
+                    {
+                        "message": "Session refreshed.",
+                        "data": {"session": "cookie", "session_seconds": settings.STAFF_SESSION_IDLE_SECONDS},
+                    }
+                )
+                return session_cookie.set_staff_session(response, request, tokens)
+            response = Response({"message": "Session refreshed.", "data": {"session": "cookie"}})
+            return session_cookie.set_customer_session(response, request, tokens)
         # A refresh token sent in the body: customers only (FL-22). A team account's token would come back as new
         # tokens in JSON, which is what the cookie sign-in avoids, so it is refused unless ALLOW_STAFF_BEARER is on.
         raw = request.data.get("refresh") if isinstance(request.data, dict) else None
@@ -352,26 +363,17 @@ class GoogleCallbackView(_Public):
                 return HttpResponseRedirect(f"{settings.SITE_URL}/account/?error=staff_mfa")
             return envelope(refused.message, {"code": refused.code}, refused.status)
         tokens = services.issue_tokens(user, team_session=session_cookie.is_staff_session(user))
-        if session_cookie.is_staff_session(user):  # FL-22: no token in the address or the body for staff
-            if browser:
-                response = HttpResponseRedirect(f"{settings.SITE_URL}/account/#session=cookie")
-            else:
-                response = Response(
-                    {
-                        "message": "Signed in with Google.",
-                        "data": {"session": "cookie", "user": UserSerializer(user, context={"request": request}).data},
-                    }
-                )
-            return session_cookie.set_staff_session(response, request, tokens)
+        # FL-22 and FLW-SEC-01: no token in the address or the body, for staff and customers alike.
         if browser:
-            fragment = f"access={tokens['access']}&refresh={tokens['refresh']}"
-            return HttpResponseRedirect(f"{settings.SITE_URL}/account/#{fragment}")
-        return Response(
-            {
-                "message": "Signed in with Google.",
-                "data": {**tokens, "user": UserSerializer(user, context={"request": request}).data},
-            }
-        )
+            response = HttpResponseRedirect(f"{settings.SITE_URL}/account/#session=cookie")
+        else:
+            response = Response(
+                {
+                    "message": "Signed in with Google.",
+                    "data": {"session": "cookie", "user": UserSerializer(user, context={"request": request}).data},
+                }
+            )
+        return session_cookie.set_session(response, request, tokens, user)
 
     @extend_schema(
         tags=AUTH,
@@ -457,7 +459,7 @@ class MeView(GenericAPIView):
             for token in OutstandingToken.objects.filter(user=request.user):
                 BlacklistedToken.objects.get_or_create(token=token)
             request.user.soft_delete(reason="Self-service account deletion")
-        return Response({"message": "Account deleted.", "data": None})
+        return session_cookie.clear_staff_session(Response({"message": "Account deleted.", "data": None}))
 
 
 class AvatarView(GenericAPIView):

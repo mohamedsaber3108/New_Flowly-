@@ -9,12 +9,17 @@
   var nav = document.getElementById('nav');
   var tools = document.getElementById('tools');
   var GOOGLE = document.body.getAttribute('data-google') === '1';
-  var store = {
-    get access() { return localStorage.getItem('flowly-access'); },
-    get refresh() { return localStorage.getItem('flowly-refresh'); },
-    set: function (a, r) { localStorage.setItem('flowly-access', a); if (r) localStorage.setItem('flowly-refresh', r); },
-    clear: function () { localStorage.removeItem('flowly-access'); localStorage.removeItem('flowly-refresh'); }
-  };
+  // FLW-SEC-01: every account (customer and team) is signed in by httpOnly cookies the page cannot read. No token is
+  // kept in localStorage or sessionStorage. Tokens an older version of this page stored are removed here, once per
+  // load, and never sent.
+  var OLD_TOKEN_KEYS = ['flowly-access', 'flowly-refresh'];
+  function forgetOldTokens() {
+    OLD_TOKEN_KEYS.forEach(function (k) {
+      try { localStorage.removeItem(k); } catch (e) { /* storage blocked: nothing stored either */ }
+      try { sessionStorage.removeItem(k); } catch (e) { /* same */ }
+    });
+  }
+  forgetOldTokens();
   var me = null;
   var currentRoute = 'login';
 
@@ -110,29 +115,18 @@
     opts = opts || {};
     var headers = opts.headers || {};
     if (!(opts.body instanceof FormData) && opts.body) headers['Content-Type'] = 'application/json';
-    if (store.access && !opts.anon) headers.Authorization = 'Bearer ' + store.access;
-    // A team account (owner, staff, viewer) is signed in by httpOnly cookies the page cannot read; a request that
-    // changes data then carries the CSRF token from the readable csrftoken cookie.
-    var viaCookie = !store.access && !opts.anon && !!csrfToken();
+    // No Authorization header, ever: the session is in httpOnly cookies. A request that changes data carries the
+    // CSRF token from the readable csrftoken cookie.
+    var viaCookie = !opts.anon && !!csrfToken();
     if (viaCookie && (opts.method || 'GET') !== 'GET') headers['X-CSRFToken'] = csrfToken();
     return fetch(API + path, { method: opts.method || 'GET', headers: headers, credentials: 'same-origin',
       body: opts.body instanceof FormData ? opts.body : (opts.body ? JSON.stringify(opts.body) : undefined) })
       .then(function (res) {
-        if (res.status === 401 && viaCookie && retry !== false) {
+        if (res.status === 401 && viaCookie && retry !== false) { // the 15-minute access cookie ran out: rotate once
           return fetch(API + '/auth/token/refresh/', { method: 'POST', credentials: 'same-origin',
             headers: { 'Content-Type': 'application/json', 'X-CSRFToken': csrfToken() }, body: '{}' })
             .then(function (r) {
               if (!r.ok) { me = null; throw { status: 401, message: t('Session expired. Please sign in again.') }; }
-              return api(path, opts, false);
-            });
-        }
-        if (res.status === 401 && !opts.anon && retry !== false && store.refresh) {
-          return fetch(API + '/auth/token/refresh/', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ refresh: store.refresh }) })
-            .then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j }; }); })
-            .then(function (r) {
-              if (!r.ok) { store.clear(); me = null; throw { status: 401, message: t('Session expired. Please sign in again.') }; }
-              store.set(r.j.data.access, r.j.data.refresh);
               return api(path, opts, false);
             });
         }
@@ -208,10 +202,9 @@
   }
 
   function logout() {
-    var refresh = store.refresh;
-    var done = function () { store.clear(); me = null; location.hash = '#login'; route(); };
-    if (refresh) api('/auth/logout/', { method: 'POST', body: { refresh: refresh } }).then(done, done);
-    else if (csrfToken()) api('/auth/logout/', { method: 'POST', body: {} }).then(done, done); // team cookie session
+    var done = function () { me = null; location.hash = '#login'; route(); };
+    // The server blacklists the refresh token and clears the cookies (the page cannot touch httpOnly cookies).
+    if (csrfToken()) api('/auth/logout/', { method: 'POST', body: {} }).then(done, done);
     else done();
   }
 
@@ -244,8 +237,7 @@
       codeBox],
       function (d) {
         return api('/auth/login/', { method: 'POST', body: d, anon: true }).then(function (j) {
-          // Team accounts get cookies and no token in the body: nothing is written to browser storage for them.
-          if (j.data.session === 'cookie') store.clear(); else store.set(j.data.access, j.data.refresh);
+          // Every account gets cookies and no token in the body (j.data.session === 'cookie'): nothing is stored.
           me = j.data.user; location.hash = '#dashboard';
         }).catch(function (err) {
           var code = err.errors && err.errors.code;
@@ -367,7 +359,7 @@
     var del = form([field('password', 'Enter your password to confirm', 'password', { autocomplete: 'current-password' })],
       function (d) {
         if (!confirm(t('Delete your account? You will be signed out and cannot sign in again.'))) return Promise.resolve();
-        return api('/users/me/', { method: 'DELETE', body: d }).then(function () { store.clear(); me = null; location.hash = '#login'; route(); });
+        return api('/users/me/', { method: 'DELETE', body: d }).then(function () { me = null; location.hash = '#login'; route(); });
       }, 'Delete account');
     del.querySelector('button.primary').className = 'danger';
     render([h('h1', {}, t('Profile')), h('section', { class: 'card' }, h('div', { class: 'row' }, avatar, h('div', {}, h('b', {}, me.email),
@@ -386,17 +378,15 @@
 
   function route() {
     var hash = (location.hash || '#login').slice(1);
-    if (/^access=/.test(hash)) { // returned from Google: tokens arrive in the URL fragment, never in a URL sent to a server
-      var p = new URLSearchParams(hash);
-      store.set(p.get('access'), p.get('refresh'));
+    if (/^access=/.test(hash)) { // an old Google link with tokens in the fragment: drop them unread and unsent
       history.replaceState(null, '', location.pathname);
-      hash = 'dashboard';
+      hash = 'login';
     }
-    if (hash === 'session=cookie') { history.replaceState(null, '', location.pathname); hash = 'dashboard'; } // Google, team
+    if (hash === 'session=cookie') { history.replaceState(null, '', location.pathname); hash = 'dashboard'; } // Google
     var parts = hash.split('/'), name = parts[0];
     var needsAuth = ['dashboard', 'requests', 'request', 'profile'].indexOf(name) >= 0;
-    var load = me || (!store.access && !csrfToken()) ? Promise.resolve() :
-      api('/users/me/').then(function (j) { me = j.data; }).catch(function () { store.clear(); me = null; });
+    var load = me || !csrfToken() ? Promise.resolve() :
+      api('/users/me/').then(function (j) { me = j.data; }).catch(function () { me = null; });
     load.then(function () {
       if (needsAuth && !me) { name = 'login'; if (location.hash !== '#login') { location.hash = '#login'; return; } }
       if (!needsAuth && me && (name === 'login' || name === 'register')) { location.hash = '#dashboard'; return; }
