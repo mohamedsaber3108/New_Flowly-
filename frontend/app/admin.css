@@ -137,3 +137,28 @@
 /* reduced motion: the skeleton shimmer and the entrance animations stop (kept last so it wins) */
 @media(prefers-reduced-motion:reduce){.adm-skel i{animation:none;background:var(--soft)}#adm-main,.adm-menu,.adm-palette{animation:none}}
 @media(max-width:480px){.adm-user .adm-btn{max-inline-size:120px;overflow:hidden;text-overflow:ellipsis}.adm-env{font-size:9px;letter-spacing:.04em;padding:2px 5px}}
+/* pipeline lanes (FLW-UI-02): one lane per lead status, same rows as the table. CSS only; times from the kit tokens
+   (about 0 under reduced motion, and the animations are also switched off below). Text sits on --surface cards or in
+   --ink on --soft, never --muted on --soft, so contrast holds in light and dark. */
+.adm-viewtoggle{display:inline-flex;border:1px solid var(--line);border-radius:10px;overflow:hidden;margin-inline-end:auto}
+.adm-viewtoggle button{border:0;background:var(--surface);color:var(--ink);padding:7px 14px;font:inherit;font-size:13px;cursor:pointer}
+.adm-viewtoggle button+button{border-inline-start:1px solid var(--line)}
+.adm-viewtoggle button[aria-pressed="true"]{background:var(--action);color:#fff}
+.adm-viewtoggle button:focus-visible{outline:2px solid var(--focus);outline-offset:-2px}
+.adm-toolbar.has-toggle{justify-content:space-between;align-items:center;gap:12px}
+.adm-split>div{min-inline-size:0}
+.adm-lanes{display:flex;gap:12px;overflow-x:auto;padding-block-end:8px;align-items:flex-start}
+.adm-lanes:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+.adm-lane{flex:0 0 232px;background:var(--soft);border:1px solid var(--line);border-radius:12px;padding:10px;color:var(--ink)}
+.adm-lane h3{display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:13px;margin:0 0 10px;color:var(--ink)}
+.adm-lane h3 b{min-inline-size:22px;text-align:center;border-radius:20px;padding:1px 7px;background:var(--surface);border:1px solid var(--line);font-size:12px}
+.adm-lane ul{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+.adm-lane-empty{font-size:12px;margin:0;padding:6px 2px;color:var(--ink)}
+.adm-card-lead{display:block;background:var(--surface);color:var(--ink);border:1px solid var(--line);border-radius:10px;padding:9px 10px;text-decoration:none;font-size:13px;animation:adm-lane-in var(--usam-motion-duration-page-fade) var(--usam-motion-easing-standard) both;transition:transform var(--usam-motion-duration-hover) var(--usam-motion-easing-standard),border-color var(--usam-motion-duration-hover) var(--usam-motion-easing-standard)}
+.adm-card-lead:hover{transform:translateY(-2px);border-color:var(--action)}
+.adm-card-lead:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+.adm-card-lead.active{border-color:var(--action);box-shadow:0 0 0 1px var(--action)}
+.adm-card-lead strong{display:block;overflow-wrap:anywhere}
+.adm-card-lead small{margin-block-start:3px}
+@keyframes adm-lane-in{from{opacity:0;transform:translateY(var(--usam-motion-distance-rise))}to{opacity:1;transform:none}}
+@media(prefers-reduced-motion:reduce){.adm-card-lead{animation:none;transition:none}.adm-card-lead:hover{transform:none}}
