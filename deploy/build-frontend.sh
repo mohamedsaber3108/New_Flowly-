@@ -12,7 +12,7 @@
 # Exits non-zero with a clear message when the build fails or index.html is missing, so deploy.sh
 # stops before it touches the live frontend files.
 # Writes one line (time, commit, sha256 of index.html) to ${APP_DIR}/.deploy/deploy.log.
-# Optional: APP_USER, APP_DIR.
+# Optional: APP_USER, APP_DIR, SITE_ORIGIN (public https origin; default from backend/.env).
 # =============================================================================
 set -euo pipefail
 
@@ -69,7 +69,10 @@ as_app pnpm --dir "$FRONTEND_SRC" install --frozen-lockfile || fail "pnpm instal
 
 echo "==> frontend: vite build -> ${OUT_DIR}"
 rm -rf "${OUT_DIR:?}"
-as_app pnpm --dir "$FRONTEND_SRC" exec vite build --config portable/vite.config.ts || fail "vite build failed."
+# FLOWLY_DEPLOY_BUILD=1: the build fails unless it finds a public site origin for the canonical links (SITE_ORIGIN
+# here, else PUBLIC_ORIGIN or FRONTEND_URL in ${APP_DIR}/backend/.env). localhost and private addresses are refused.
+as_app env FLOWLY_DEPLOY_BUILD=1 SITE_ORIGIN="${SITE_ORIGIN:-}" pnpm --dir "$FRONTEND_SRC" exec vite build --config portable/vite.config.ts \
+  || fail "vite build failed (see the message above; a missing public SITE_ORIGIN is one cause)."
 
 [ -s "$OUT_DIR/index.html" ] || fail "${OUT_DIR}/index.html is missing or empty after the build."
 
