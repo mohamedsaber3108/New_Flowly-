@@ -190,10 +190,11 @@ def test_the_last_owner_cannot_delete_their_own_account_and_the_refusal_is_audit
 
 
 def test_with_a_second_owner_an_owner_can_delete_their_own_account():
-    owner, _second = OwnerFactory(), OwnerFactory()
+    owner, second = OwnerFactory(), OwnerFactory()
     assert delete_me(owner).status_code == 200
     owner.refresh_from_db()
     assert owner.is_deleted
+    assert second.is_last_owner()  # the second owner is now the only one left, and stays active
 
 
 @pytest.mark.parametrize(
@@ -219,7 +220,8 @@ def test_the_last_owner_cannot_drop_the_owner_role_in_the_admin_form(change):
 
 
 def test_with_a_second_owner_the_role_can_change_in_the_admin_form():
-    owner, _second = admin_owner(), OwnerFactory()
+    owner, second = admin_owner(), OwnerFactory()
+    assert not second.is_last_owner()  # two owners: neither is the last
     form = admin_form(owner, role="staff")
     assert form.is_valid(), form.errors
     assert not denied(AuditEntry.Action.USER_ROLE, owner).exists()
