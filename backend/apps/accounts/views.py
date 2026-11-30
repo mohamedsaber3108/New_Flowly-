@@ -43,6 +43,7 @@ from .serializers import (
 
 logger = logging.getLogger(__name__)
 AUTH = ["auth"]
+LAST_OWNER_MESSAGE = "You are the last owner. Make another person owner first, then delete this account."
 
 
 class _Public(GenericAPIView):
@@ -452,6 +453,17 @@ class MeView(GenericAPIView):
             )
         from django.db import transaction
         from rest_framework_simplejwt.token_blacklist.models import BlacklistedToken, OutstandingToken
+
+        if request.user.is_last_owner():
+            audit.record(
+                audit.A.USER_DELETE,
+                actor=request.user,
+                target=request.user,
+                reason="Refused: the last owner cannot delete their own account",
+                result=audit.R.DENIED,
+                sensitive=True,
+            )
+            return envelope(LAST_OWNER_MESSAGE, {"account": ["Last owner."]}, 409)
 
         with transaction.atomic():  # all or nothing: no audit entry, no deletion
             for token in OutstandingToken.objects.filter(user=request.user):

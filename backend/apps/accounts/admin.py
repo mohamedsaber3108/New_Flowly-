@@ -1,3 +1,4 @@
+from django import forms
 from django.contrib import admin
 from django.contrib.auth.admin import UserAdmin as DjangoUserAdmin
 from unfold.admin import ModelAdmin as UnfoldModelAdmin
@@ -11,11 +12,41 @@ from .models import User
 
 # Fields whose change gives or removes access. Any change is audited, fail closed.
 ACCESS_FIELDS = ("role", "status", "is_active", "is_staff", "is_superuser", "is_deleted")
+LAST_OWNER_ERROR = "This is the last owner. Make another person owner first."
+
+
+class OwnerSafeChangeForm(UserChangeForm):
+    """The last owner keeps the owner role and stays active (acceptance S-06). Checked in clean(), where
+    `self.instance` still holds the stored values; the refusal is audited (result denied)."""
+
+    def clean(self):
+        data = super().clean()
+        stored = self.instance
+        if stored.pk and stored.is_last_owner():
+            new = {f: data.get(f, getattr(stored, f)) for f in ("role", "status", "is_active", "is_deleted")}
+            stays_owner = (
+                new["role"] == User.Role.OWNER
+                and new["status"] == User.Status.ACTIVE
+                and new["is_active"]
+                and not new["is_deleted"]
+            )
+            if not stays_owner:
+                audit.record(
+                    audit.A.USER_ROLE,
+                    target=stored,
+                    before={f: getattr(stored, f) for f in new},
+                    after=new,
+                    reason="Refused in Django admin: last owner",
+                    result=audit.R.DENIED,
+                    sensitive=True,
+                )
+                raise forms.ValidationError(LAST_OWNER_ERROR)
+        return data
 
 
 @admin.register(User)
 class UserAdmin(DjangoUserAdmin, UnfoldModelAdmin):
-    form = UserChangeForm
+    form = OwnerSafeChangeForm
     add_form = UserCreationForm
     change_password_form = AdminPasswordChangeForm
     model = User

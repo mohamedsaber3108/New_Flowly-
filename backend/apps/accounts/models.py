@@ -87,6 +87,14 @@ class User(AbstractUser):
                 return False
         return super().has_perm(perm, obj)
 
+    def is_last_owner(self):
+        """True when this account is an owner and no other active, not deleted owner is left (acceptance S-06).
+        The last owner may not delete themselves or give up the owner role: nobody could then manage the team."""
+        if self.role != self.Role.OWNER:
+            return False
+        others = User.objects.filter(role=self.Role.OWNER, is_active=True, is_deleted=False, status=self.Status.ACTIVE)
+        return not others.exclude(pk=self.pk).exists()
+
     def soft_delete(self, actor=None, reason="Account deleted"):
         """Never hard-delete: disable login, keep the row for audit and request history.
 
