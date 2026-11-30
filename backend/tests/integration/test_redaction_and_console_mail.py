@@ -203,3 +203,82 @@ def test_mail_mode_still_says_console_for_the_safe_backend(settings):
 
     settings.EMAIL_BACKEND = "apps.core.console_mail.EmailBackend"
     assert mail_mode() == "console"
+
+
+# --- Reviewer round 1 (PR #40): phone shapes ---------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "meet on 01-12-2026",
+        "meet on 12.12.2026",
+        "budget 1.500.000 EGP",
+        "budget 1,500,000.50",
+        "plans for 2026 2027",
+        "years 2026, 2027, 2028",
+        "slot 2026-12-01 10:00",
+        "order 12345678 is eight digits",
+        "\u0627\u0644\u0645\u0648\u0639\u062f \u0660\u0661-\u0661\u0662-\u0662\u0660\u0662\u0666",  # Arabic-Indic date
+        # the Arabic decimal sign (U+066B) is not a phone separator, so this price stays
+        "\u0627\u0644\u0645\u064a\u0632\u0627\u0646\u064a\u0629 \u0661\u066b\u0665\u0660\u0660\u066b\u0660\u0660\u0660",
+        "room 3, floor 12, 2026",
+    ],
+)
+def test_dates_prices_years_and_short_numbers_are_not_masked(text):
+    assert assistant.mask_contact_data(text) == text
+
+
+@pytest.mark.parametrize(
+    "text, expected",
+    [
+        ("call 0100/123/4567 today", "call [number] today"),
+        ("call 0100,123,4567 today", "call [number] today"),
+        ("call 0100-123-4567", "call [number]"),
+        ("call 0100.123.4567", "call [number]"),
+        ("call 01001234567", "call [number]"),
+        ("call +20 100 123 4567", "call [number]"),
+        ("call (02) 2345 6789", "call ([number]"),
+        ("call +44 20 7946 0958", "call [number]"),
+        (
+            "\u0627\u062a\u0635\u0644 \u0660\u0661\u0660\u0660/\u0661\u0662\u0663/\u0664\u0665\u0666\u0667",
+            "\u0627\u062a\u0635\u0644 [number]",
+        ),
+        (
+            "\u0627\u062a\u0635\u0644 \u0660\u0661\u0660\u0660\u060c\u0661\u0662\u0663\u060c\u0664\u0665\u0666\u0667",
+            "\u0627\u062a\u0635\u0644 [number]",
+        ),
+        (
+            "\u0627\u062a\u0635\u0644 \u0660\u0661\u0660\u0660,\u0661\u0662\u0663,\u0664\u0665\u0666\u0667",
+            "\u0627\u062a\u0635\u0644 [number]",
+        ),
+        (
+            "\u0627\u062a\u0635\u0644 +\u0662\u0660 \u0661\u0660\u0660 \u0661\u0662\u0663 \u0664\u0665\u0666\u0667",
+            "\u0627\u062a\u0635\u0644 [number]",
+        ),
+        ("on 2026-12-01 call 01001234567", "on 2026-12-01 call [number]"),
+        ("nine digits 123456789", "nine digits [number]"),
+    ],
+)
+def test_phone_shapes_are_masked(text, expected):
+    assert assistant.mask_contact_data(text) == expected
+
+
+@pytest.mark.parametrize(
+    "hostile",
+    [
+        "1" * 10000,
+        "1 " * 5000,
+        "1-" * 5000 + "x",
+        ("12/" * 3333) + "x",
+        "+" * 5000 + "1" * 5000,
+        ("0100," * 2000) + "!",
+    ],
+)
+def test_the_phone_regex_stays_fast_on_long_input(hostile):
+    import time
+
+    started = time.perf_counter()
+    assistant.mask_contact_data(hostile)
+    assistant._redact(hostile)
+    assert time.perf_counter() - started < 0.5  # linear: a few milliseconds; backtracking would take minutes

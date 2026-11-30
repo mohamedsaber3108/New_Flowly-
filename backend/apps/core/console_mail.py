@@ -36,11 +36,12 @@ class EmailBackend(DjangoConsoleEmailBackend):
         safe.body = mask_secret_links(message.body)
         alternatives = getattr(message, "alternatives", None)
         if alternatives:
-            # Django 5.2 keeps (content, mimetype) as a named tuple; older code paths may add plain tuples.
-            safe.alternatives = [
-                alt._replace(content=mask_secret_links(alt.content))
-                if hasattr(alt, "_replace")
-                else (mask_secret_links(alt[0]), *alt[1:])
-                for alt in alternatives
-            ]
+            safe.alternatives = [_masked_alternative(alt) for alt in alternatives]
         return super().write_message(safe)
+
+
+def _masked_alternative(alt):
+    """Django 5.2 keeps (content, mimetype) as a named tuple; older code paths may add plain tuples."""
+    if hasattr(alt, "_replace"):
+        return alt._replace(content=mask_secret_links(alt.content))
+    return (mask_secret_links(alt[0]), *alt[1:])

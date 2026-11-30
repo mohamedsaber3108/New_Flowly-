@@ -125,9 +125,18 @@ def _system_prompt(language: str) -> str:
     )
 
 
-_EMAIL_RE = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s]+")
-_NUMBER_RE = re.compile(r"\+?\d[\d\s().-]{6,}\d")  # a phone-like run of digits (any script: \d is Unicode)
-_ISO_DATE_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
+# (?<!\S): a match can only start where a word starts. The leftmost match always started there anyway, but without it
+# every position inside one long word was tried again (quadratic time on a long input without "@").
+_EMAIL_RE = re.compile(r"(?<!\S)[^@\s]+@[^@\s]+\.[^@\s]+")
+# A run of digits with the separators people put in phone numbers (space, dot, dash, slash, brackets, and a comma or
+# Arabic comma only between two digits). Each repeat takes one character from two disjoint choices, so matching stays
+# linear on long input. `\d` is Unicode, so
+# Arabic-Indic and Persian digits count too. _is_phone() then decides whether the run is really a phone.
+_NUMBER_RE = re.compile(r"\+?\d(?:[\d \t().\-/]|[,\u060c](?=\d))*\d")  # a comma joins only digit to digit
+_DATE_TOKEN_RE = re.compile(r"\d{1,4}[-./]\d{1,2}[-./]\d{1,4}")  # 2026-12-01, 01-12-2026, 12.12.2026
+_PRICE_TOKEN_RE = re.compile(r"\d{1,3}(?:[.,]\d{3})+(?:[.,]\d{1,2})?")  # 1.500.000, 1,500,000.50
+_YEAR_TOKEN_RE = re.compile(r"(?:19|20)\d{2}")
+PHONE_MIN_DIGITS = 9
 # Any address a visitor could follow: scheme links, "www.", protocol-relative "//host", and bare "host.tld[/path]".
 # shortcut: a missing space after a full stop ("end.Next") also looks like a host.tld and falls back to the guide;
 # that fails closed and is rare, so it is kept. Upgrade only if the guide shows up too often.
@@ -147,12 +156,25 @@ HISTORY_TURNS = 4
 HISTORY_CHARS = 500
 
 
+def _digit_count(text):
+    return sum(ch.isdigit() for ch in text)
+
+
+def _is_phone(run):
+    """A run of digits is a phone when it holds at least PHONE_MIN_DIGITS digits once dates and prices are taken out.
+    Not phones: a list of years ("2026 2027"), a date ("01-12-2026", "12.12.2026", "2026-12-01" with a time after it),
+    a price ("1.500.000"). A time ("10:00") never joins a run, because ":" is not a separator."""
+    tokens = [t.strip(",\u060c") for t in run.split()]  # "2026, 2027" is two years, not one number
+    if all(_YEAR_TOKEN_RE.fullmatch(t) for t in tokens):
+        return False
+    rest = [t for t in tokens if not (_DATE_TOKEN_RE.fullmatch(t) or _PRICE_TOKEN_RE.fullmatch(t))]
+    return _digit_count("".join(rest)) >= PHONE_MIN_DIGITS
+
+
 def mask_contact_data(text):
-    """Email addresses become "[email]" and phone-like numbers "[number]" (AI-05). `\\d` also matches Arabic-Indic
-    and Persian digits, so "+٢٠ ١٠٠ ١٢٣ ٤٥٦٧" is caught; an ISO date ("2026-12-01") is not a phone and stays."""
-    return _NUMBER_RE.sub(
-        lambda m: m.group(0) if _ISO_DATE_RE.fullmatch(m.group(0)) else "[number]", _EMAIL_RE.sub("[email]", text)
-    )
+    """Email addresses become "[email]" and phone numbers "[number]" (AI-05), in any digit script."""
+    text = _EMAIL_RE.sub("[email]", text)
+    return _NUMBER_RE.sub(lambda m: "[number]" if _is_phone(m.group(0)) else m.group(0), text)
 
 
 def _redact(text):
