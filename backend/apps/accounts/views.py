@@ -25,6 +25,7 @@ from apps.security import gate
 from apps.security import service as mfa_service
 
 from . import services, session_cookie
+from .models import LastOwnerError
 from .serializers import (
     AvatarSerializer,
     ChangePasswordSerializer,
@@ -454,7 +455,13 @@ class MeView(GenericAPIView):
         from django.db import transaction
         from rest_framework_simplejwt.token_blacklist.models import BlacklistedToken, OutstandingToken
 
-        if request.user.is_last_owner():
+        try:
+            with transaction.atomic():  # all or nothing: no audit entry, no deletion, tokens stay valid
+                # soft_delete locks the owner rows and refuses the last owner; the token changes roll back with it
+                request.user.soft_delete(reason="Self-service account deletion")
+                for token in OutstandingToken.objects.filter(user=request.user):
+                    BlacklistedToken.objects.get_or_create(token=token)
+        except LastOwnerError:
             audit.record(
                 audit.A.USER_DELETE,
                 actor=request.user,
@@ -464,11 +471,6 @@ class MeView(GenericAPIView):
                 sensitive=True,
             )
             return envelope(LAST_OWNER_MESSAGE, {"account": ["Last owner."]}, 409)
-
-        with transaction.atomic():  # all or nothing: no audit entry, no deletion
-            for token in OutstandingToken.objects.filter(user=request.user):
-                BlacklistedToken.objects.get_or_create(token=token)
-            request.user.soft_delete(reason="Self-service account deletion")
         return Response({"message": "Account deleted.", "data": None})
 
 

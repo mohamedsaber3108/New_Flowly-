@@ -31,6 +31,10 @@ class UserManager(BaseUserManager):
         return self._create_user(email, password, **extra)
 
 
+class LastOwnerError(Exception):
+    """Raised when a change would leave the team with no active owner."""
+
+
 def avatar_path(instance, filename):
     ext = filename.rsplit(".", 1)[-1].lower() if "." in filename else "jpg"
     return f"avatars/{instance.uuid}.{ext}"
@@ -87,13 +91,21 @@ class User(AbstractUser):
                 return False
         return super().has_perm(perm, obj)
 
-    def is_last_owner(self):
+    def is_last_owner(self, lock=False):
         """True when this account is an owner and no other active, not deleted owner is left (acceptance S-06).
-        The last owner may not delete themselves or give up the owner role: nobody could then manage the team."""
+        The last owner may not delete themselves or give up the owner role: nobody could then manage the team.
+
+        lock=True must run inside transaction.atomic(). It locks every active owner row (select_for_update, in pk
+        order so two callers cannot deadlock) and decides from the locked rows, so two owners removing each other
+        at the same time are serialised: the second one waits, then sees the first one's change and is refused.
+        The lock lasts until the surrounding transaction ends. Plain lock=False is only a quick early check."""
+        owners = User.objects.filter(role=self.Role.OWNER, is_active=True, is_deleted=False, status=self.Status.ACTIVE)
+        if lock:
+            ids = [u.pk for u in owners.select_for_update().order_by("pk")]
+            return self.pk in ids and ids == [self.pk]
         if self.role != self.Role.OWNER:
             return False
-        others = User.objects.filter(role=self.Role.OWNER, is_active=True, is_deleted=False, status=self.Status.ACTIVE)
-        return not others.exclude(pk=self.pk).exists()
+        return not owners.exclude(pk=self.pk).exists()
 
     def soft_delete(self, actor=None, reason="Account deleted"):
         """Never hard-delete: disable login, keep the row for audit and request history.
@@ -105,6 +117,8 @@ class User(AbstractUser):
         from apps.audit import service as audit
 
         with transaction.atomic():
+            if self.is_last_owner(lock=True):  # every delete path ends here, so the guard cannot be skipped
+                raise LastOwnerError("The last owner cannot be deleted.")
             audit.record(
                 audit.A.USER_DELETE,
                 actor=actor or self,

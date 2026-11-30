@@ -6,18 +6,25 @@ and the refusal is audited; with a second owner both are allowed."""
 
 import json
 import statistics
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
+from unittest.mock import patch
 
 import pytest
+from django.conf import settings
 from django.contrib import admin as django_admin
 from django.core.cache import cache
+from django.core.exceptions import PermissionDenied
+from django.db import connection, transaction
+from django.db.models import QuerySet
 from django.test import Client
 from django.test import RequestFactory as DjangoRequestFactory
 from rest_framework.test import APIClient
 from rest_framework_simplejwt.tokens import AccessToken
 
 from apps.accounts.admin import LAST_OWNER_ERROR, OwnerSafeChangeForm, UserAdmin
-from apps.accounts.models import User
+from apps.accounts.models import LastOwnerError, User
 from apps.audit.models import AuditEntry
 from tests.factories import PASSWORD, OwnerFactory, RequestFactory, StaffFactory, UserFactory
 
@@ -232,3 +239,118 @@ def test_the_django_admin_page_refuses_the_last_owner_dropping_their_own_role():
     assert response.status_code == 200 and LAST_OWNER_ERROR in response.content.decode()  # the form again, no save
     owner.refresh_from_db()
     assert owner.role == "owner"
+
+
+def test_the_django_admin_delete_of_the_last_owner_is_refused():
+    """The admin has no hard delete for anyone (has_delete_permission is False): page, confirm post and the bulk
+    action are all refused, and the owner row stays."""
+    owner = admin_owner()
+    client = Client()
+    client.force_login(owner)
+    url = f"/admin/accounts/user/{owner.pk}/delete/"
+    assert client.get(url).status_code == 403
+    assert client.post(url, {"post": "yes"}).status_code == 403
+    bulk = client.post(
+        "/admin/accounts/user/", {"action": "delete_selected", "_selected_action": [owner.pk], "post": "yes"}
+    )
+    assert bulk.status_code in (200, 302)  # the action is not offered, so nothing runs
+    assert User.objects.filter(pk=owner.pk, is_deleted=False).exists()
+
+
+# --- S-06 round 1: the guard is atomic and sits in the one delete method ------------------------------------------
+
+
+def test_soft_delete_itself_refuses_the_last_owner_and_writes_nothing():
+    owner = OwnerFactory()
+    before = AuditEntry.objects.count()
+    with pytest.raises(LastOwnerError):
+        owner.soft_delete(actor=StaffFactory())  # any caller, any actor
+    owner.refresh_from_db()
+    assert not owner.is_deleted and owner.is_active
+    assert AuditEntry.objects.count() == before
+    OwnerFactory()
+    owner.soft_delete()  # with a second owner it goes through
+    assert owner.is_deleted
+
+
+def test_a_refused_self_delete_keeps_the_tokens_valid():
+    from rest_framework_simplejwt.token_blacklist.models import BlacklistedToken
+
+    owner = OwnerFactory()
+    AccessToken.for_user(owner)
+    assert delete_me(owner).status_code == 409
+    assert not BlacklistedToken.objects.filter(token__user=owner).exists()
+
+
+def test_the_owner_rows_are_locked_on_every_path_that_can_remove_an_owner():
+    """select_for_update is a no-op on sqlite, so this checks the call is made, inside a transaction, on the owner
+    queryset. The real two-writer proof is the Postgres test below."""
+    original = QuerySet.select_for_update
+    calls = []
+
+    def spy(self, *args, **kwargs):
+        assert connection.in_atomic_block, "select_for_update outside a transaction"
+        calls.append(self.model)
+        return original(self, *args, **kwargs)
+
+    first, second = admin_owner("first.owner@example.test"), admin_owner("second.owner@example.test")
+    with patch.object(QuerySet, "select_for_update", spy):
+        assert admin_form(first, role="staff").is_valid()  # admin form (clean)
+        assert len(calls) == 1
+        delete_me(second)  # MeView.delete -> soft_delete
+        assert len(calls) == 2
+    assert set(calls) == {User}
+
+
+def test_a_second_owner_demotion_with_a_stale_form_is_refused():
+    """Two owners open their own edit form, then each demotes the other. Whichever saves second must be refused,
+    because the check reads the owners again under the lock and not the page that was loaded earlier."""
+    first, second = admin_owner("first.owner@example.test"), admin_owner("second.owner@example.test")
+    form_one = admin_form(first, role="staff")  # first demotes themselves (second is still an owner)
+    form_two = admin_form(second, role="staff")  # second demotes themselves, built on the same old state
+    assert form_one.is_valid(), form_one.errors
+    User.objects.filter(pk=first.pk).update(role="staff")  # first's save lands
+    assert not form_two.is_valid()
+    assert LAST_OWNER_ERROR in form_two.non_field_errors()
+    second.refresh_from_db()
+    assert second.role == "owner"
+    assert denied(AuditEntry.Action.USER_ROLE, second).count() == 1
+
+
+def test_save_model_refuses_when_the_form_was_skipped():
+    owner = admin_owner()
+    request = DjangoRequestFactory().post("/")
+    request.user = owner
+    owner.role = "staff"
+    with pytest.raises(PermissionDenied):
+        UserAdmin(User, django_admin.site).save_model(request, owner, None, True)
+    assert User.objects.get(pk=owner.pk).role == "owner"
+
+
+# skipif is decided before any database fixture: a transaction=True test flushes every table at the end, which on
+# sqlite would also wipe the rows the migrations create and break later tests. serialized_rollback restores them.
+@pytest.mark.skipif("postgresql" not in settings.DATABASES["default"]["ENGINE"], reason="row locks need Postgres")
+@pytest.mark.django_db(transaction=True, serialized_rollback=True)
+def test_two_owners_demoting_each_other_at_the_same_time_leave_one_owner():
+    """Real concurrency; needs Postgres row locks (CI runs Postgres). Each thread demotes a different owner and
+    holds its transaction open for a moment. The second must wait for the lock, then see one owner left."""
+    one, two = OwnerFactory(), OwnerFactory()
+    started = threading.Barrier(2)
+
+    def demote(pk):
+        try:
+            started.wait(timeout=10)
+            with transaction.atomic():
+                user = User.objects.get(pk=pk)
+                if user.is_last_owner(lock=True):
+                    return "refused"
+                time.sleep(0.5)  # hold the lock while the other thread tries
+                User.objects.filter(pk=pk).update(role=User.Role.STAFF)
+                return "done"
+        finally:
+            connection.close()
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = sorted(pool.map(demote, [one.pk, two.pk]))
+    assert results == ["done", "refused"]
+    assert User.objects.filter(role=User.Role.OWNER).count() == 1

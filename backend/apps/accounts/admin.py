@@ -1,6 +1,8 @@
 from django import forms
 from django.contrib import admin
 from django.contrib.auth.admin import UserAdmin as DjangoUserAdmin
+from django.core.exceptions import PermissionDenied
+from django.db import transaction
 from unfold.admin import ModelAdmin as UnfoldModelAdmin
 from unfold.forms import AdminPasswordChangeForm, UserChangeForm, UserCreationForm
 
@@ -15,6 +17,16 @@ ACCESS_FIELDS = ("role", "status", "is_active", "is_staff", "is_superuser", "is_
 LAST_OWNER_ERROR = "This is the last owner. Make another person owner first."
 
 
+def stays_owner(values):
+    """True when these role/status/is_active/is_deleted values still describe an active owner."""
+    return (
+        values["role"] == User.Role.OWNER
+        and values["status"] == User.Status.ACTIVE
+        and bool(values["is_active"])
+        and not values["is_deleted"]
+    )
+
+
 class OwnerSafeChangeForm(UserChangeForm):
     """The last owner keeps the owner role and stays active (acceptance S-06). Checked in clean(), where
     `self.instance` still holds the stored values; the refusal is audited (result denied)."""
@@ -22,15 +34,15 @@ class OwnerSafeChangeForm(UserChangeForm):
     def clean(self):
         data = super().clean()
         stored = self.instance
-        if stored.pk and stored.is_last_owner():
+        # The admin runs this inside its own transaction, so the owner-row lock taken here is held until the save
+        # ends (a second owner's save waits, then sees the result). Outside the admin the lock ends with this block.
+        last_owner = False
+        if stored.pk and stored.role == User.Role.OWNER:  # locking is only needed when an owner is being edited
+            with transaction.atomic():
+                last_owner = stored.is_last_owner(lock=True)
+        if last_owner:
             new = {f: data.get(f, getattr(stored, f)) for f in ("role", "status", "is_active", "is_deleted")}
-            stays_owner = (
-                new["role"] == User.Role.OWNER
-                and new["status"] == User.Status.ACTIVE
-                and new["is_active"]
-                and not new["is_deleted"]
-            )
-            if not stays_owner:
+            if not stays_owner(new):
                 audit.record(
                     audit.A.USER_ROLE,
                     target=stored,
@@ -113,6 +125,12 @@ class UserAdmin(DjangoUserAdmin, UnfoldModelAdmin):
             stored = User.objects.get(pk=obj.pk)
             before = {f: getattr(stored, f) for f in ACCESS_FIELDS}
         after = {f: getattr(obj, f) for f in ACCESS_FIELDS}
+        if change and stored.role == User.Role.OWNER and not stays_owner(after):
+            # Second line of defence behind the form (also covers a save that skips the form). The lock is the same
+            # one as in the form and is held until the admin transaction ends; the last owner is refused.
+            with transaction.atomic():
+                if stored.is_last_owner(lock=True):
+                    raise PermissionDenied(LAST_OWNER_ERROR)
         changed = {f for f in ACCESS_FIELDS if before.get(f) != after[f]} if change else set()
         super().save_model(request, obj, form, change)
         if not change:
