@@ -50,7 +50,7 @@ def test_export_csv_action_neutralises_formulas(admin_client):
     req = RequestFactory(name="=HYPERLINK(1)", internal_note="+cmd")
     response = admin_client.post(
         reverse("admin:leads_request_changelist"),
-        {"action": "export_csv", "_selected_action": [str(req.pk)]},
+        {"action": "export_csv", "_selected_action": [str(req.pk)], "flowly_confirm": "yes"},
     )
     text = response.content.decode("utf-8-sig")
     assert response.status_code == 200 and response["Content-Type"].startswith("text/csv")
@@ -62,7 +62,7 @@ def test_bulk_status_action_updates_requests_and_events(admin_client):
     AppointmentFactory(request=req)
     admin_client.post(
         reverse("admin:leads_request_changelist"),
-        {"action": "mark_confirmed", "_selected_action": [str(req.pk)]},
+        {"action": "mark_confirmed", "_selected_action": [str(req.pk)], "flowly_confirm": "yes"},
     )
     req.refresh_from_db()
     assert req.status == "confirmed"
@@ -76,7 +76,7 @@ def test_bulk_action_reports_slot_conflict(admin_client):
     AppointmentFactory(request=RequestFactory())
     admin_client.post(
         reverse("admin:leads_request_changelist"),
-        {"action": "mark_confirmed", "_selected_action": [str(old.pk)]},
+        {"action": "mark_confirmed", "_selected_action": [str(old.pk)], "flowly_confirm": "yes"},
     )
     assert Request.objects.get(pk=old.pk).status == "canceled"
 

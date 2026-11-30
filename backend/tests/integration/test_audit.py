@@ -239,13 +239,14 @@ def test_csv_export_is_recorded_and_fails_closed(admin_client):
     client, root = admin_client
     req = RequestFactory()
     url = "/admin/leads/request/"
-    ok = client.post(url, {"action": "export_csv", "_selected_action": [str(req.pk)]})
+    confirm = {"action": "export_csv", "_selected_action": [str(req.pk)], "flowly_confirm": "yes"}  # FLW-ADM-10
+    ok = client.post(url, confirm)
     assert ok.status_code == 200 and ok["Content-Type"].startswith("text/csv")
     entry = only(A.EXPORT_REQUESTS)
     assert entry.actor_id == root.pk and entry.after["count"] == 1
 
     with write_fails(), pytest.raises(DatabaseError):
-        client.post(url, {"action": "export_csv", "_selected_action": [str(req.pk)]})
+        client.post(url, confirm)
 
 
 def test_export_audit_log_command_writes_jsonl_and_matching_sha256(tmp_path):

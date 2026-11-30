@@ -2,7 +2,9 @@ import csv
 import json
 
 from django.contrib import admin, messages
+from django.contrib.admin import helpers
 from django.http import HttpResponse
+from django.template.response import TemplateResponse
 from unfold.admin import ModelAdmin as UnfoldModelAdmin
 from unfold.admin import TabularInline as UnfoldTabularInline
 from unfold.decorators import action
@@ -38,6 +40,76 @@ class RequestEventInline(UnfoldTabularInline):
 
     def has_add_permission(self, request, obj=None):
         return False
+
+
+PREVIEW_ROWS = 20
+CONFIRM_FIELD = "flowly_confirm"
+# Changelist query names that can be shown in the scope and stored in the audit entry. The search box (q) can hold a
+# name or an email, so only "[set]" is kept for it. Anything else in the address is left out.
+SCOPE_FILTERS = (
+    "status__exact",
+    "quote_status__exact",
+    "value_range__exact",
+    "kind__exact",
+    "audience__exact",
+    "language__exact",
+    "utm_source",
+    "utm_source__exact",
+    "next_follow_up__gte",
+    "next_follow_up__lt",
+    "created_at__gte",
+    "created_at__lt",
+    "o",
+)
+
+
+def bulk_scope(request, queryset):
+    """What the bulk action applies to, without personal data: selected rows or all rows matching the filters."""
+    across = request.POST.get("select_across") == "1"
+    filters = {k: str(v)[:40] for k, v in request.GET.items() if k in SCOPE_FILTERS}
+    if request.GET.get("q"):
+        filters["search"] = "[set]"
+    return {"selection": "all matching the filters" if across else "selected rows", "filters": filters}
+
+
+def confirm_bulk(modeladmin, request, queryset, *, action_name, title, apply):
+    """FLW-ADM-10: every bulk action first shows a page with the count, the scope and a preview of up to 20 rows
+    (reference and stage only). Only a second POST with Confirm runs `apply`; Cancel is a plain link back to the list,
+    so it changes nothing. On Confirm one audit entry is written for the whole action (fail closed: before the
+    change)."""
+    count = queryset.count()
+    scope = bulk_scope(request, queryset)
+    if request.POST.get(CONFIRM_FIELD) != "yes":
+        across = request.POST.get("select_across") == "1"
+        context = {
+            **modeladmin.admin_site.each_context(request),
+            "title": title,
+            "opts": modeladmin.model._meta,
+            "action_name": action_name,
+            "action_title": title,
+            "count": count,
+            "scope": scope,
+            "preview": list(queryset.order_by("-created_at").values("reference", "status")[:PREVIEW_ROWS]),
+            "preview_limit": PREVIEW_ROWS,
+            "select_across": across,
+            # Django's changelist runs an action only when at least one row id is posted. With "all matching the
+            # filters" it then ignores the ids and uses the filtered list, so one id is enough there.
+            "selected_ids": [str(pk) for pk in queryset.values_list("pk", flat=True)[: 1 if across else None]],
+            "action_checkbox_name": helpers.ACTION_CHECKBOX_NAME,
+            "confirm_field": CONFIRM_FIELD,
+            "cancel_url": request.get_full_path(),
+        }
+        return TemplateResponse(request, "admin/leads/request/bulk_confirm.html", context)
+    audit.record(
+        audit.A.EXPORT_REQUESTS if action_name == "export_csv" else audit.A.REQUEST_STATUS,
+        actor=request.user,
+        target_type="request",
+        target_id="bulk",
+        after={"bulk_action": action_name, "count": count, "scope": scope},
+        reason=f"Bulk action from Django admin: {title}",
+        sensitive=True,
+    )
+    return apply(queryset)
 
 
 def _set_status(modeladmin, request, queryset, status):
@@ -152,18 +224,25 @@ class RequestAdmin(UnfoldModelAdmin):
                 f"{obj.reference}: status not changed. Its consultation slot is now held by another request.",
             )
 
-    @action(description="Export selected as CSV")
+    def get_actions(self, request):
+        """No permanent delete of requests: Django's built-in "delete selected" is never offered (FLW-ADM-10)."""
+        actions = super().get_actions(request)
+        actions.pop("delete_selected", None)
+        return actions
+
+    def has_delete_permission(self, request, obj=None):
+        return False  # requests are closed (declined/canceled), never deleted from the admin
+
+    # Every bulk action needs the change permission, so a viewer gets no bulk action at all (export too). Each one
+    # first shows the confirm page (count, scope, preview); see confirm_bulk.
+    @action(description="Export selected as CSV", permissions=["change"])
     def export_csv(self, request, queryset):
-        # Fail closed: the audit entry is written first. If it cannot be written, no data leaves.
-        audit.record(
-            audit.A.EXPORT_REQUESTS,
-            actor=request.user,
-            target_type="request",
-            target_id="bulk",
-            after={"count": queryset.count(), "filename": "Flowly-requests.csv"},
-            reason="Export from Django admin",
-            sensitive=True,
+        return confirm_bulk(
+            self, request, queryset, action_name="export_csv", title="Export as CSV", apply=self._write_csv
         )
+
+    def _write_csv(self, queryset):
+        # The audit entry was written by confirm_bulk before this runs: if it cannot be written, no data leaves.
         response = HttpResponse(content_type="text/csv; charset=utf-8")
         response["Content-Disposition"] = 'attachment; filename="Flowly-requests.csv"'
         response.write("\ufeff")
@@ -209,17 +288,27 @@ class RequestAdmin(UnfoldModelAdmin):
 
     # These three change requests, so they are offered and accepted only to someone who may change them (a viewer
     # who can see the list cannot run them).
+    def _status_action(self, request, queryset, status, title):
+        return confirm_bulk(
+            self,
+            request,
+            queryset,
+            action_name=f"mark_{status}",
+            title=title,
+            apply=lambda qs: _set_status(self, request, qs, status),
+        )
+
     @action(description="Mark as in review", permissions=["change"])
     def mark_in_review(self, request, queryset):
-        _set_status(self, request, queryset, "in_review")
+        return self._status_action(request, queryset, "in_review", "Mark as in review")
 
     @action(description="Mark as confirmed", permissions=["change"])
     def mark_confirmed(self, request, queryset):
-        _set_status(self, request, queryset, "confirmed")
+        return self._status_action(request, queryset, "confirmed", "Mark as confirmed")
 
     @action(description="Mark as declined", permissions=["change"])
     def mark_declined(self, request, queryset):
-        _set_status(self, request, queryset, "declined")
+        return self._status_action(request, queryset, "declined", "Mark as declined")
 
 
 @admin.register(Appointment)
