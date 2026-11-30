@@ -1,0 +1,372 @@
+/* Web admin journey (FLW-ADM-02 / matrix ADM-06, ADM-08, ADM-09). Offline: serves the built site and a small fake of the
+   staff API (the real routes are in PR #27), so nothing here needs Django or a database.
+
+   cd frontend && pnpm exec vite build --config portable/vite.config.ts && cd .. && node e2e/admin.mjs
+   Optional: CHROME_PATH, PLAYWRIGHT_CORE (path to a playwright-core entry file), DIST.
+   Each journey runs in English and Arabic: sign in, every section loads its state, Cmd/Ctrl-K by keyboard, Back between
+   sections and filters, viewer sees fewer sections, RTL mirror, error state with request id, /team redirect, phone sheet (focus, inert), environment badge
+   (PRODUCTION by default, STAGING with EXPECT_ENV=STAGING, visible at 360 px), settings error states, stale rows,
+   reduced motion, and a card that recovers after a retry. */
+import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+import {fileURLToPath} from 'node:url';
+import assert from 'node:assert/strict';
+
+const {chromium} = await import(process.env.PLAYWRIGHT_CORE || 'playwright-core');
+const here = path.dirname(fileURLToPath(import.meta.url));
+const dist = path.resolve(process.env.DIST || path.join(here, '..', 'frontend', 'ec2-dist', 'public'));
+const executablePath = [process.env.CHROME_PATH, '/usr/bin/google-chrome', '/usr/bin/chromium',
+  '/home/ec2-user/.cache/ms-playwright/chromium-1194/chrome-linux/chrome'].filter(Boolean).find(fs.existsSync);
+assert(executablePath, 'No Chrome/Chromium found; set CHROME_PATH');
+assert(fs.existsSync(path.join(dist, 'index.html')), 'Build first: ' + dist);
+
+// ---- fake staff API ------------------------------------------------------------------------------------------------
+const USERS = {'owner@example.test': 'owner', 'staff@example.test': 'staff', 'viewer@example.test': 'viewer'};
+const fail = new Set();
+const STATUSES = ['pending_review', 'in_review', 'confirmed'];
+const LEADS = Array.from({length: 25}, (_, i) => ({reference: `FLW-20261104-${(i + 1).toString(16).toUpperCase().padStart(8, '0')}`,
+  name: `Person ${i + 1}`, organization: `Org ${i + 1}`, email: `p${i + 1}@example.test`, status: STATUSES[i % 3], created_at: new Date(Date.UTC(2026, 10, 1 + (i % 20), 9, 0)).toISOString(),
+  quote_status: 'none', source: 'direct', next_follow_up: null, first_reply_at: null}));
+const ok = (data, extra = {}) => ({status: 200, body: {success: true, data, message: '', errors: null}, ...extra});
+const section = (extra) => ({error: false, definition: 'Definition text.', period: 'all time', as_of: new Date().toISOString(), ...extra});
+function api(req, url, role) {
+  const p = url.pathname, q = url.searchParams;
+  const guard = name => fail.has(name) ? {status: 500, body: {success: false, data: null, message: 'Server error.', errors: null}} : null;
+  if (p === '/api/v1/admin/kpis/') return guard('kpis') || ok({error: fail.has('kpi-section'), requests_per_stage: section({total: 25, stages: [['pending_review', 'Pending review', 9], ['in_review', 'In review', 8], ['confirmed', 'Confirmed', 8]].map(([value, label, count]) => ({value, label, count})), quote_stages: []}),
+    time_to_first_reply: fail.has('kpi-section') ? {error: true, message: 'x'} : section({median_hours: null, replied: 0, waiting: 25}),
+    win_rate_by_source: section({sources: fail.has('kpi-shape') ? [null] : [{source: 'direct', total: 25, won: 0, lost: 0, rate: null}]}), stale: section({count: 4, days: 7})});
+  if (p === '/api/v1/admin/leads/') {
+    let rows = LEADS.filter(r => (!q.get('status') || r.status === q.get('status')) && (!q.get('search') || (r.organization + r.reference).toLowerCase().includes(q.get('search').toLowerCase())));
+    const page = Number(q.get('page') || 1), size = 20;
+    return guard('leads') || ok({count: rows.length, page, total_pages: Math.max(1, Math.ceil(rows.length / size)), results: rows.slice((page - 1) * size, page * size)});
+  }
+  let m = p.match(/^\/api\/v1\/admin\/requests\/(FLW-[A-Z0-9-]+)\/$/);
+  if (m) { const r = LEADS.find(x => x.reference === m[1]); return r ? ok({...r, kind: 'discovery', audience: 'business', details: {requirements: 'Connect inventory.'}, internal_note: '', assigned_to: null, appointment: null, events: [{event_type: 'submitted', status: 'pending_review', actor: null, created_at: r.created_at}]}) : {status: 404, body: {success: false, data: null, message: 'Not found.', errors: null}}; }
+  if (p === '/api/v1/admin/team/') return guard('team') || ok({count: 3, page: 1, total_pages: 1, results: Object.entries(USERS).map(([email, r], i) => ({uuid: 'u' + i, email, full_name: 'Name ' + i, role: r, status: 'active', is_active: true, last_login: null, mfa_enabled: r !== 'viewer'}))});
+  if (p === '/api/v1/admin/audit/') { const ref = q.get('request'); const rows = [1, 2, 3].map(i => ({id: i, time: new Date().toISOString(), actor_label: 'staff@example.test', actor_role: 'staff', action: 'request.status_change', action_label: 'Request status changed / تغيير حالة الطلب', target_type: 'request', target_id: ref || LEADS[i].reference, result: 'success', reason: ''})); return guard('audit') || ok({count: 3, page: 1, total_pages: 1, results: rows}); }
+  if (p === '/api/v1/admin/security/') return guard('security') || ok({error: false, rules: section({require_staff_mfa: false, shared_admin_token_allowed: false, lockout_attempts: 5, lockout_seconds: 900}), mfa: section({team_total: 2, enrolled: 1, not_enrolled: 1}), last_24_hours: section({failed_sign_ins: 2, sign_in_locks: 0, access_denied: 1, mfa_resets: 0})});
+  if (p === '/api/v1/admin/settings/' && fail.has('settings-error')) return ok({error: true, settings: {error: true, message: 'x'}});
+  if (p === '/api/v1/admin/settings/' && fail.has('settings-partial')) return ok({error: false, settings: section({assistant_enabled: true})});
+  if (p === '/api/v1/admin/settings/' && fail.has('settings-missing')) return ok({error: false});
+  if (p === '/api/v1/admin/settings/') return guard('settings') || ok({error: false, settings: section({assistant_enabled: true, intake_enabled: true, booking_weekdays: [0, 1, 2, 3, 6], slot_times: ['10:00', '11:00'], booking_horizon_days: 90, blocked_days: [], mail: 'console', updated_at: null, updated_by: null})});
+  if (p === '/api/v1/admin/engines/') return guard('engines') || ok({error: false, generated_at: new Date().toISOString(), engines: [{name: 'intake', description: 'Request intake', version: '1', enabled: true, health: {last_ok_at: new Date().toISOString(), last_error: null}, subscribed_events: []}]});
+  if (p === '/api/v1/admin/stats/') return ok({total: 25});
+  if (p === '/api/admin/requests') return {status: 200, body: {requests: LEADS.map(r => ({...r, details: '{}', kind: 'discovery', audience: 'business', internal_note: '', date: null, time: null}))}};
+  return null;
+}
+const mime = {'.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.woff2': 'font/woff2', '.woff': 'font/woff', '.json': 'application/json'};
+const server = http.createServer(async (req, res) => {
+  const url = new URL(req.url, 'http://x');
+  const cookie = /sid=(\w+)/.exec(req.headers.cookie || '')?.[1] || '';
+  const send = (status, body, headers = {}) => { res.writeHead(status, {'Content-Type': 'application/json', 'X-Request-ID': 'req-' + Math.random().toString(16).slice(2, 10), ...headers}); res.end(JSON.stringify(body)); };
+  if (url.pathname === '/__fail') { url.searchParams.get('clear') ? fail.clear() : fail.add(url.searchParams.get('name')); return send(200, {fail: [...fail]}); }
+  if (url.pathname === '/api/health') return send(200, {sharedAdminToken: false});
+  if (url.pathname === '/api/v1/auth/login/') {
+    let raw = ''; for await (const c of req) raw += c; const b = JSON.parse(raw || '{}');
+    const role = USERS[b.email];
+    if (!role || b.password !== 'pw-ok-123') return send(401, {success: false, data: null, message: 'Invalid email or password.', errors: {code: 'invalid_credentials'}});
+    return send(200, {success: true, data: {session_seconds: 1800, user: {email: b.email, role}}, message: '', errors: null}, {'Set-Cookie': `sid=${role}; Path=/`});
+  }
+  if (url.pathname === '/api/v1/auth/logout/') return send(200, {success: true, data: null}, {'Set-Cookie': 'sid=; Path=/; Max-Age=0'});
+  if (url.pathname === '/api/v1/auth/token/refresh/') return cookie ? send(200, {success: true, data: {session_seconds: 1800}}) : send(401, {success: false, message: 'No session.', errors: {code: 'session_expired'}});
+  if (url.pathname === '/api/v1/users/me/') return cookie ? send(200, {success: true, data: {email: cookie + '@example.test', role: cookie}}) : send(401, {success: false, message: 'Sign in.', errors: null});
+  if (url.pathname.startsWith('/api/')) {
+    if (!cookie) return send(401, {success: false, message: 'Sign in.', errors: null});
+    if (url.pathname === '/api/v1/admin/leads/' && fail.has('delay-leads')) await new Promise(r => setTimeout(r, 900));
+    const r = api(req, url, cookie);
+    return r ? send(r.status, r.body) : send(404, {success: false, message: 'Not found.', errors: null});
+  }
+  const file = path.join(dist, path.normalize(url.pathname));
+  const target = file.startsWith(dist) && fs.existsSync(file) && fs.statSync(file).isFile() ? file : path.join(dist, 'index.html');
+  res.writeHead(200, {'Content-Type': mime[path.extname(target)] || 'application/octet-stream'}); fs.createReadStream(target).pipe(res);
+});
+await new Promise(r => server.listen(0, '127.0.0.1', r));
+const BASE = `http://127.0.0.1:${server.address().port}`;
+const browser = await chromium.launch({executablePath, headless: true, args: ['--no-sandbox']});
+
+// ---- journeys ------------------------------------------------------------------------------------------------------
+const results = [];
+async function journey(name, lang, fn, viewport = {width: 1366, height: 900}, opts = {}) {
+  const ctx = await browser.newContext({viewport, ...opts});
+  await ctx.addInitScript(l => { try { localStorage.setItem('flowly-language', l); } catch {} }, lang);
+  const page = await ctx.newPage();
+  await page.request.get(BASE + '/__fail?clear=1');
+  const label = `${name} [${lang === 'ar' ? 'Arabic' : 'English'}]`;
+  const problems = [];
+  page.on('pageerror', e => problems.push(e.message));
+  try { await fn(page, lang); assert.deepEqual(problems, [], 'page errors'); results.push([label, true]); console.log('PASS ' + label); }
+  catch (e) { results.push([label, false]); console.log('FAIL ' + label + '\n     ' + String(e.message).split('\n')[0]); }
+  await ctx.close();
+}
+const here_ = page => { const u = new URL(page.url()); return u.pathname + u.search; };
+async function signIn(page, who = 'owner@example.test') {
+  await page.goto(BASE + '/admin', {waitUntil: 'networkidle'});
+  await page.locator('input[type="email"]').fill(who);
+  await page.locator('input[type="password"]').fill('pw-ok-123');
+  await page.locator('form button.adm-btn.primary').click();
+  await page.waitForSelector('.adm-side');
+}
+const navLinks = page => page.locator('.adm-side nav a');
+
+for (const lang of ['en', 'ar']) {
+  const ar = lang === 'ar';
+  await journey('sign-in: wrong password is refused, then owner enters with the logo and 8 sections', lang, async page => {
+    await page.goto(BASE + '/admin', {waitUntil: 'networkidle'});
+    assert.equal(await page.locator('img[alt="USAM"]').count() >= 1, true, 'logo on the sign-in page');
+    await page.locator('input[type="email"]').fill('owner@example.test');
+    await page.locator('input[type="password"]').fill('wrong');
+    await page.locator('form button.adm-btn.primary').click();
+    await page.waitForSelector('.adm-fail');
+    await page.locator('input[type="password"]').fill('pw-ok-123');
+    await page.locator('form button.adm-btn.primary').click();
+    await page.waitForSelector('.adm-side');
+    assert.equal(await navLinks(page).count(), 8);
+    assert.equal(await page.locator('.adm-top img[alt="USAM"]').count(), 1, 'logo in the top bar');
+    assert((await page.locator('.adm-env').innerText()).length > 2, 'environment badge');
+    assert.equal(await page.locator('html').getAttribute('dir'), ar ? 'rtl' : 'ltr');
+  });
+
+  await journey('every section loads its state', lang, async page => {
+    await signIn(page);
+    const sections = [['/admin', '.adm-card'], ['/admin/leads', '.adm-leads'], ['/admin/team', '.adm-table'], ['/admin/audit', '.adm-table'], ['/admin/security', '.adm-card'], ['/admin/settings', '.adm-card'], ['/admin/engines', '.adm-table'], ['/admin/ai', '.adm-empty']];
+    for (const [href, marker] of sections) {
+      await navLinks(page).evaluateAll((as, h) => as.find(a => a.getAttribute('href') === h)?.click(), href);
+      await page.waitForSelector(marker, {timeout: 8000});
+      assert.equal(new URL(page.url()).pathname, href);
+      assert((await page.locator('h1').first().innerText()).length > 2);
+    }
+    // a failed number shows no number: the KPI card for a failed section has an alert and no digits
+    await page.request.get(BASE + '/__fail?name=kpi-section');
+    await navLinks(page).evaluateAll(as => as.find(a => a.getAttribute('href') === '/admin')?.click());
+    await page.reload({waitUntil: 'networkidle'});
+    await page.waitForSelector('.adm-card');
+    const failed = page.locator('.adm-card', {has: page.locator('.adm-fail')});
+    assert.equal(await failed.count(), 1, 'one card failed');
+    assert.equal(/[0-9٠-٩]/.test(await failed.innerText()), false, 'a failed card shows no number');
+  });
+
+  await journey('error state shows request id and retry; retry recovers', lang, async page => {
+    await signIn(page);
+    await page.request.get(BASE + '/__fail?name=audit');
+    await navLinks(page).evaluateAll(as => as.find(a => a.getAttribute('href') === '/admin/audit')?.click());
+    await page.waitForSelector('.adm-notice.error');
+    assert.match(await page.locator('.adm-notice.error').innerText(), /req-[0-9a-f]+/);
+    await page.request.get(BASE + '/__fail?clear=1');
+    await page.locator('.adm-notice.error button').click();
+    await page.waitForSelector('.adm-table');
+  });
+
+  await journey('Cmd/Ctrl-K: keyboard only, section and request reference', lang, async page => {
+    await signIn(page);
+    await page.keyboard.press('Control+K');
+    await page.waitForSelector('.adm-palette');
+    assert.equal(await page.evaluate(() => document.activeElement?.getAttribute('role')), 'combobox', 'focus is in the box');
+    await page.keyboard.type(ar ? 'التدقيق' : 'aud');
+    await page.keyboard.press('Enter');
+    await page.waitForURL(/\/admin\/audit$/);
+    assert.equal(await page.locator('.adm-palette').count(), 0, 'palette closed');
+    await page.keyboard.press('Control+K');
+    await page.keyboard.type('flw-20261104-00000003');
+    assert.match(await page.locator('.adm-palette li.on').innerText(), /FLW-20261104-00000003/);
+    await page.keyboard.press('Enter');
+    await page.waitForURL(/\/admin\/leads\?ref=FLW-20261104-00000003/);
+    await page.waitForSelector('.adm-detail h2');
+    await page.keyboard.press('Control+K');
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('Escape');
+    assert.equal(await page.locator('.adm-palette').count(), 0, 'Escape closes it');
+  });
+
+  await journey('Back between sections and filters', lang, async page => {
+    await signIn(page);
+    await navLinks(page).evaluateAll(as => as.find(a => a.getAttribute('href') === '/admin/leads')?.click());
+    await page.waitForSelector('.adm-leads');
+    await page.locator('.adm-filters select').first().selectOption('confirmed');
+    await page.waitForFunction(() => location.search.includes('status=confirmed'));
+    const rows = await page.locator('.adm-leads tbody tr').count();
+    assert(rows > 0 && rows < 25, 'filtered list');
+    await navLinks(page).evaluateAll(as => as.find(a => a.getAttribute('href') === '/admin/team')?.click());
+    await page.waitForSelector('.adm-table');
+    await page.goBack(); await page.waitForSelector('.adm-leads');
+    assert.equal(here_(page), '/admin/leads?status=confirmed');
+    await page.goBack(); await page.waitForFunction(() => location.search === '');
+    assert.equal(here_(page), '/admin/leads');
+    assert.equal(await page.locator('.adm-leads tbody tr').count(), 20, 'unfiltered list is back, 20 per page');
+    await page.goForward(); await page.waitForFunction(() => location.search.includes('status=confirmed'));
+    await page.goBack(); await page.goBack(); await page.waitForURL(/\/admin$/);
+  });
+
+  await journey('viewer sees fewer sections and cannot open a hidden one', lang, async page => {
+    await signIn(page, 'viewer@example.test');
+    assert.deepEqual(await navLinks(page).evaluateAll(as => as.map(a => a.getAttribute('href'))), ['/admin', '/admin/leads', '/admin/settings'], 'viewer: overview, leads, settings');
+    await page.goto(BASE + '/admin/audit', {waitUntil: 'networkidle'});
+    await page.waitForSelector('.adm-notice');
+    assert.equal(await page.locator('.adm-table').count(), 0, 'no audit data for a viewer');
+    await page.goto(BASE + '/admin/team', {waitUntil: 'networkidle'});
+    await page.waitForSelector('.adm-notice');
+    assert.equal(await page.locator('.adm-table').count(), 0, 'no team data for a viewer');
+    await page.goto(BASE + '/admin/leads?ref=FLW-20261104-00000001', {waitUntil: 'networkidle'});
+    await page.waitForSelector('.adm-detail select');
+    assert.equal(await page.locator('.adm-detail select').isDisabled(), true, 'viewer cannot change the status');
+    assert.equal(await page.locator('.adm-detail button.primary').count(), 0, 'no save button');
+  });
+
+  await journey('staff: no Team, Audit, Security; has Settings and Engines', lang, async page => {
+    await signIn(page, 'staff@example.test');
+    assert.deepEqual(await navLinks(page).evaluateAll(as => as.map(a => a.getAttribute('href'))), ['/admin', '/admin/leads', '/admin/settings', '/admin/engines', '/admin/ai']);
+    await page.goto(BASE + '/admin/security', {waitUntil: 'networkidle'});
+    await page.waitForSelector('.adm-notice');
+    assert.equal(await page.locator('.adm-card').count(), 0, 'no security data for staff');
+  });
+
+  await journey('sign-in has no shared-token form; it points to the classic console', lang, async page => {
+    await page.goto(BASE + '/admin', {waitUntil: 'networkidle'});
+    assert.equal(await page.locator('input[type="password"]').count(), 1, 'only the named-account password box');
+    assert.equal(await page.locator('a[href="/admin/classic"]').count(), 1);
+  });
+
+  if (process.env.EXPECT_ENV !== 'STAGING') await journey('environment badge: unknown build value means PRODUCTION (red), from a build value not the host name', lang, async page => {
+    await signIn(page);
+    assert.equal((await page.locator('.adm-env').innerText()).trim(), 'PRODUCTION');
+    assert.equal(await page.locator('.adm-env.production').count(), 1);
+    assert.equal(await page.locator('.adm-env').evaluate(el => getComputedStyle(el).backgroundColor), 'rgb(180, 35, 24)');
+  });
+
+  // Run against a build made with NEXT_PUBLIC_FLOWLY_ENV=STAGING: EXPECT_ENV=STAGING DIST=<that build> node e2e/admin.mjs
+  if (process.env.EXPECT_ENV === 'STAGING') await journey('environment badge: build value STAGING shows STAGING (amber)', lang, async page => {
+    await signIn(page);
+    assert.equal((await page.locator('.adm-env').innerText()).trim(), 'STAGING');
+    assert.equal(await page.locator('.adm-env.staging').count(), 1);
+    assert.equal(await page.locator('.adm-env').evaluate(el => getComputedStyle(el).backgroundColor), 'rgb(254, 240, 199)');
+  });
+
+  await journey('phone 360 px: the environment badge stays visible inside the screen', lang, async page => {
+    await signIn(page);
+    const b = await page.locator('.adm-env').evaluate(el => { const r = el.getBoundingClientRect(); return {l: r.left, r: r.right, w: r.width, shown: getComputedStyle(el).display !== 'none'}; });
+    assert(b.shown && b.w > 10, 'badge is shown: ' + JSON.stringify(b));
+    assert(b.l >= 0 && b.r <= 360, 'badge is inside 360 px: ' + JSON.stringify(b));
+  }, {width: 360, height: 740});
+
+  await journey('a card that failed to draw shows the data again after a retry with good data', lang, async page => {
+    await signIn(page);
+    await page.request.get(BASE + '/__fail?name=kpi-shape');
+    await page.reload({waitUntil: 'networkidle'});
+    await page.waitForSelector('.adm-card');
+    const card = page.locator('.adm-card', {has: page.locator('.adm-fail')});
+    assert.equal(await card.count(), 1, 'one card shows its error');
+    assert.equal(await page.locator('.adm-side').count(), 1, 'the shell is still there');
+    await page.request.get(BASE + '/__fail?clear=1');
+    await page.locator('#adm-main .adm-btn', {hasText: ar ? 'تحديث' : 'Refresh'}).click();
+    await page.waitForFunction(() => !document.querySelector('.adm-fail') && document.querySelector('.adm-card table'), null, {timeout: 8000});
+    assert.equal(await page.locator('.adm-fail').count(), 0, 'no error left');
+    assert.match(await page.locator('.adm-card', {hasText: 'direct'}).innerText(), /direct/);
+  });
+
+  for (const variant of ['settings-error', 'settings-partial', 'settings-missing']) {
+    await journey(`settings answer "${variant}" shows an error state and the shell survives`, lang, async page => {
+      await signIn(page);
+      await page.request.get(BASE + '/__fail?name=' + variant);
+      await navLinks(page).evaluateAll(as => as.find(a => a.getAttribute('href') === '/admin/settings')?.click());
+      await page.waitForSelector('.adm-fail, .adm-notice.error');
+      assert.equal(await page.locator('.adm-side').count(), 1, 'the shell is still there');
+      await navLinks(page).evaluateAll(as => as.find(a => a.getAttribute('href') === '/admin/leads')?.click());
+      await page.waitForSelector('.adm-leads');
+    });
+  }
+
+  await journey('a new filter never shows the old rows', lang, async page => {
+    await signIn(page);
+    await navLinks(page).evaluateAll(as => as.find(a => a.getAttribute('href') === '/admin/leads')?.click());
+    await page.waitForSelector('.adm-leads tbody tr');
+    assert.equal(await page.locator('.adm-leads tbody tr').count(), 20);
+    await page.request.get(BASE + '/__fail?name=delay-leads');
+    await page.locator('.adm-filters select').first().selectOption('confirmed');
+    await page.waitForFunction(() => location.search.includes('status=confirmed'));
+    await page.waitForTimeout(250);
+    assert.equal(await page.locator('.adm-leads tbody tr').count(), 0, 'old rows are gone while the new list loads');
+    assert.equal(await page.locator('.adm-skel').count(), 1, 'skeleton shown');
+    await page.waitForSelector('.adm-leads tbody tr');
+    const statuses = await page.locator('.adm-leads tbody tr .adm-pill').allInnerTexts();
+    assert(statuses.length > 0 && statuses.length < 20, 'only the new list: ' + statuses.length);
+  });
+
+  await journey('skeleton shimmer stops under reduced motion', lang, async page => {
+    await signIn(page);
+    await page.request.get(BASE + '/__fail?name=delay-leads');
+    await navLinks(page).evaluateAll(as => as.find(a => a.getAttribute('href') === '/admin/leads')?.click());
+    await page.waitForSelector('.adm-skel i');
+    assert.equal(await page.locator('.adm-skel i').first().evaluate(el => getComputedStyle(el).animationName), 'none');
+  }, {width: 1366, height: 900}, {reducedMotion: 'reduce'});
+
+  await journey('skeleton shimmer runs when motion is allowed (control)', lang, async page => {
+    await signIn(page);
+    await page.request.get(BASE + '/__fail?name=delay-leads');
+    await navLinks(page).evaluateAll(as => as.find(a => a.getAttribute('href') === '/admin/leads')?.click());
+    await page.waitForSelector('.adm-skel i');
+    assert.notEqual(await page.locator('.adm-skel i').first().evaluate(el => getComputedStyle(el).animationName), 'none');
+  }, {width: 1366, height: 900}, {reducedMotion: 'no-preference'});
+
+  await journey('phone: the closed sheet is not reachable by keyboard; the open one is', lang, async page => {
+    await signIn(page);
+    assert.equal(await page.locator('.adm-side').getAttribute('inert') !== null, true, 'closed sheet is inert');
+    await page.locator('body').click({position: {x: 5, y: 5}});
+    const inSide = () => page.evaluate(() => !!document.activeElement?.closest('.adm-side'));
+    for (let i = 0; i < 14; i++) { await page.keyboard.press('Tab'); assert.equal(await inSide(), false, 'Tab reached the closed sheet at step ' + i); }
+    await page.locator('.adm-top .adm-only-narrow').focus();
+    await page.keyboard.press('Enter');
+    await page.waitForTimeout(500);
+    assert.equal(await page.locator('.adm-side').getAttribute('inert'), null, 'open sheet is not inert');
+    assert.equal(await inSide(), true, 'focus moved into the open sheet');
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(500);
+    assert.equal(await page.locator('.adm-side').getAttribute('inert') !== null, true, 'closed again');
+    assert.equal(await page.evaluate(() => document.activeElement?.id), 'adm-menu-btn', 'focus is back on the menu button');
+  }, {width: 800, height: 900});
+
+  await journey('end session returns to sign-in', lang, async page => {
+    await signIn(page);
+    await page.locator('.adm-user > button').click();
+    await page.locator('[role="menuitem"]').click();
+    await page.waitForSelector('input[type="password"]');
+    assert.equal(await page.locator('.adm-side').count(), 0);
+  });
+
+  await journey('/team redirects to /admin with replace', lang, async page => {
+    await page.goto(BASE + '/about', {waitUntil: 'networkidle'});
+    await page.goto(BASE + '/team', {waitUntil: 'commit'});
+    await page.waitForURL(/\/admin$/);
+    await page.goBack();
+    assert.equal(new URL(page.url()).pathname, '/about', 'Back skips the redirecting address');
+  });
+
+  await journey('phone: sidebar is a sheet and opens with the menu button', lang, async page => {
+    await signIn(page);
+    const box = () => page.locator('.adm-side').evaluate(el => { const b = el.getBoundingClientRect(); return {l: b.left, r: b.right}; });
+    let b = await box();
+    assert(b.r <= 1 || b.l >= 799, 'closed sheet is off screen: ' + JSON.stringify(b));
+    await page.locator('.adm-top .adm-only-narrow').click();
+    await page.waitForTimeout(500);
+    b = await box();
+    assert(b.l >= -1 && b.r <= 801, 'open sheet is on screen: ' + JSON.stringify(b));
+    if (ar) assert(b.l > 400, 'the sheet opens from the right in Arabic'); else assert(b.l < 100, 'the sheet opens from the left in English');
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(500);
+  }, {width: 800, height: 900});
+
+  await journey('RTL mirror: sidebar is on the start side', lang, async page => {
+    await signIn(page);
+    const b = await page.locator('.adm-side').evaluate(el => { const r = el.getBoundingClientRect(); return {l: r.left, r: r.right}; });
+    if (ar) assert(b.r > 1300, 'sidebar on the right in Arabic: ' + JSON.stringify(b)); else assert(b.l < 5, 'sidebar on the left in English: ' + JSON.stringify(b));
+    await page.locator('.adm-side-head .adm-only-wide').click();
+    await page.waitForTimeout(400);
+    const w = await page.locator('.adm-side').evaluate(el => el.getBoundingClientRect().width);
+    assert(w < 80, 'sidebar collapses to icons: ' + w);
+  });
+}
+
+await browser.close();
+server.close();
+const failed = results.filter(r => !r[1]);
+console.log(`\n${results.length - failed.length}/${results.length} admin journeys passed`);
+process.exit(failed.length ? 1 : 0);

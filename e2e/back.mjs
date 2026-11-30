@@ -147,15 +147,18 @@ for (const lang of ['en', 'ar']) {
     assert.equal(where(page), '/start');
   });
 
+  // PR #28 moved the old /team address to /admin and replaces the history entry (so Back never lands on a page that
+  // only redirects). The check keeps the same promise: one Back returns to the page before, Forward returns.
   await journey('4 Back on /team returns to the page before, Forward returns', lang, async page => {
     await page.goto(BASE + '/about', {waitUntil: 'networkidle'});
     await page.goto(BASE + '/team', {waitUntil: 'networkidle'});
+    await isAt(page, '/admin');
     await page.waitForSelector('h1,h2');
     await back(page);
     await isAt(page, '/about');
     await page.locator('h1').first().waitFor();
     await forward(page);
-    await isAt(page, '/team');
+    await isAt(page, '/admin');
     await until(async () => (await page.locator('input').count()) > 0, 'sign-in form is back');
   });
 
