@@ -24,9 +24,9 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from apps.audit.models import AuditEntry
-from apps.core import modules
 from apps.core.permissions import READ_ROLES, StaffReadPermission
 from apps.core.utils import mail_mode
+from apps.engines.registry import EngineRegistry
 from apps.leads import pipeline, site_settings
 from apps.leads.auth import TeamJWTAuthentication
 from apps.leads.models import BlockedDay, Request, SiteSettings
@@ -433,33 +433,20 @@ class SettingsView(StaffReadView, APIView):
 
 
 class EnginesView(StaffReadView, APIView):
-    """Same shape as `enginesResponse` in ADMIN_AI_CONTRACT.json. Flowly has no event bus, so each module of the
-    registry (apps/core/modules.py) is shown as one engine."""
+    """The engine registry (apps/engines), in the `enginesResponse` shape of ADMIN_AI_CONTRACT.json. Each engine runs
+    its own probe: one that raises shows as that engine's `health.last_error` (the exception class name only) and the
+    others stay ok. `error` is an extra flag (ADM-06) that is true only when the registry itself could not be read."""
 
     required_permission = "engines:read"
 
-    @extend_schema(tags=["staff"], summary="Engines: module status (read only)", responses=OpenApiTypes.OBJECT)
+    @extend_schema(tags=["staff"], summary="Engines: registry status (read only)", responses=OpenApiTypes.OBJECT)
     def get(self, request):
         now = timezone.now()
         try:
-            rows = modules.registry(site_settings.get())
+            engines = EngineRegistry.status()
         except Exception as exc:  # noqa: BLE001
             logger.warning("Engines status failed: %s", type(exc).__name__)
             return Response(
                 {"error": True, "generated_at": now, "engines": None, "message": "Status could not be loaded."}
             )
-        engines = [
-            {
-                "name": r["id"],
-                "description": r["name"],
-                "version": "1",
-                "enabled": r["enabled"],
-                "health": {
-                    "last_ok_at": now if r["healthy"] else None,
-                    "last_error": None if r["healthy"] else r["detail"],
-                },
-                "subscribed_events": [],
-            }
-            for r in rows
-        ]
         return Response({"error": False, "generated_at": now, "engines": engines})
