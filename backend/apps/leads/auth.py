@@ -2,7 +2,8 @@
 
 from django.conf import settings
 from django.contrib.auth import get_user_model
-from rest_framework.authentication import BaseAuthentication
+from rest_framework import exceptions
+from rest_framework.authentication import BaseAuthentication, SessionAuthentication
 from rest_framework_simplejwt.authentication import JWTAuthentication
 
 from apps.accounts.session_cookie import CookieJWTAuthentication
@@ -51,6 +52,26 @@ class TeamJWTAuthentication(CookieJWTAuthentication):
 
 
 TEAM_AUTHENTICATION = [AdminTokenAuthentication, TeamJWTAuthentication]
+
+
+class AuthErrorIsAnonymous:
+    """SR-10, only for the API schema and docs pages (SPECTACULAR_SETTINGS SERVE_AUTHENTICATION): a bad bearer, an
+    expired or garbage staff cookie, or any other sign-in error counts as anonymous, so TeamDocsPermission answers
+    404 and the route is not confirmed by a 401. The staff API keeps the normal classes above."""
+
+    def authenticate(self, request):
+        try:
+            return super().authenticate(request)
+        except exceptions.APIException:
+            return None
+
+
+class DocsSessionAuthentication(AuthErrorIsAnonymous, SessionAuthentication):
+    pass
+
+
+class DocsTeamJWTAuthentication(AuthErrorIsAnonymous, TeamJWTAuthentication):
+    pass
 
 
 def actor_for(request):

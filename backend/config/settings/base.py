@@ -229,8 +229,9 @@ SPECTACULAR_SETTINGS = {
     # sign-in); everyone else gets 404. Open while DEBUG is on.
     "SERVE_PERMISSIONS": ["apps.core.permissions.TeamDocsPermission"],
     "SERVE_AUTHENTICATION": [
-        "rest_framework.authentication.SessionAuthentication",
-        "apps.leads.auth.TeamJWTAuthentication",
+        # The Docs* classes treat any sign-in error (bad bearer, expired cookie) as anonymous, so it is a 404 too.
+        "apps.leads.auth.DocsSessionAuthentication",
+        "apps.leads.auth.DocsTeamJWTAuthentication",
     ],
     "COMPONENT_SPLIT_REQUEST": True,
     "SCHEMA_PATH_PREFIX": r"/api/v1",
