@@ -11,6 +11,7 @@ the JSON body carries no token. Customers are unchanged (tokens in the body, bea
 
 from django.conf import settings
 from django.middleware.csrf import get_token
+from django.utils import timezone
 from rest_framework import exceptions
 from rest_framework.authentication import CSRFCheck
 from rest_framework_simplejwt.authentication import JWTAuthentication
@@ -68,13 +69,37 @@ def enforce_csrf(request):
         raise exceptions.PermissionDenied(f"CSRF check failed: {reason}")
 
 
+def revoke_access_before(user):
+    """Refuse every access token of `user` issued before this second (SR-01). Refresh tokens are blacklisted by the
+    caller; access tokens cannot be blacklisted, so the cut-off is kept on the user row (`tokens_valid_after`), which
+    the sign-in check reads on every request. The time is cut to whole seconds because the token's "iat" claim is
+    whole seconds: a token issued in that same second (the new Google sign-in) still works.
+    shortcut: an old token issued in that very second also still works; that window is under one second."""
+    user.tokens_valid_after = timezone.now().replace(microsecond=0)
+    user.save(update_fields=["tokens_valid_after"])
+
+
+def ensure_not_revoked(user, token):
+    cutoff = getattr(user, "tokens_valid_after", None)
+    if cutoff is None:
+        return
+    issued = token.payload.get("iat")
+    if not isinstance(issued, (int, float)):  # an older token without "iat": its age from "exp" and the lifetime
+        issued = token.payload.get("exp", 0) - settings.SIMPLE_JWT["ACCESS_TOKEN_LIFETIME"].total_seconds()
+    if issued < cutoff.timestamp():
+        raise exceptions.AuthenticationFailed("Your session ended. Sign in again.", "token_revoked")
+
+
 class CookieJWTAuthentication(JWTAuthentication):
     """The JWT from the Authorization header (customers; staff only if ALLOW_STAFF_BEARER) or else from the staff
-    access cookie, which also needs the CSRF header on a request that changes data."""
+    access cookie, which also needs the CSRF header on a request that changes data. Tokens issued before a
+    revoke_access_before() cut-off are refused."""
 
     def authenticate(self, request):
         if self.get_header(request) is not None:
             result = super().authenticate(request)
+            if result:
+                ensure_not_revoked(*result)
             if result and is_staff_session(result[0]):
                 if not settings.ALLOW_STAFF_BEARER:
                     raise exceptions.AuthenticationFailed(
@@ -87,8 +112,9 @@ class CookieJWTAuthentication(JWTAuthentication):
         if not raw:
             return None
         token = self.get_validated_token(raw)
-        enforce_csrf(request)
         user = self.get_user(token)
+        ensure_not_revoked(user, token)
+        enforce_csrf(request)
         if is_staff_session(user):  # FL-22b: idle and 8-hour limits; a cookie without session claims is refused
             session_limits.check(token.payload)
         return user, token
