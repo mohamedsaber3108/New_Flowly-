@@ -4,6 +4,7 @@ There is no browser test runner here, so the /team console is checked by reading
 is checked by rendering it.
 """
 
+import re
 from pathlib import Path
 
 import pytest
@@ -28,7 +29,10 @@ def test_the_session_ended_notice_is_in_english_and_arabic_and_english_is_the_de
     assert 'class="fl-en" lang="en">Your session ended after a period of inactivity' in html
     assert 'class="fl-ar" lang="ar" dir="rtl">انتهت جلستك' in html
     # the page picks the language in the browser, from the same setting as the site; the server sends English
-    assert "localStorage.getItem('flowly-language') === 'ar'" in html
+    # (SR-06: the check lives in a static file now, not inline, for the admin Content-Security-Policy)
+    assert re.search(r'<script src="[^"]*/static/flowly/admin-lang\.js"', html)
+    lang_js = (ROOT / "backend" / "static" / "flowly" / "admin-lang.js").read_text()
+    assert "localStorage.getItem('flowly-language') === 'ar'" in lang_js
     assert 'data-flowly-lang="ar"' not in html.split("<body", 1)[1]  # nothing is hidden on the server side
     assert 'html:not([data-flowly-lang="ar"]) .fl-ar' in html  # Arabic is hidden unless the site language is Arabic
 
