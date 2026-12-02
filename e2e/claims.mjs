@@ -65,8 +65,10 @@ for (const lang of ['en', 'ar']) {
     await page.goto(BASE + '/privacy', {waitUntil: 'networkidle'});
     const body = await text(page);
     const words = ar
-      ? ['الاسم', 'البريد', 'الجهة', 'المنصب', 'الهاتف', 'الموقع', 'أدواتك الحالية', 'التوقيت', 'الميزانية', 'الاستضافة', 'قطاعك', 'حجم جهتك', 'الإدارة', 'تصنيف البيانات', 'رقم الطرح', 'نوع الطلب', 'الأهداف', 'الخدمات المقترحة', 'موعد الاستشارة', 'لغتك', 'موافقتك', 'جئت منها', 'utm_source', 'utm_medium', 'utm_campaign']
-      : ['name', 'email', 'organization', 'role', 'phone', 'website', 'current tools', 'timeline', 'budget', 'hosting', 'industry', 'organization size', 'department', 'data classification', 'procurement reference', 'request type', 'goals', 'recommended services', 'consultation date', 'language', 'consent', 'page on this site you came from', 'utm_source', 'utm_medium', 'utm_campaign'];
+      ? ['الاسم', 'البريد', 'الجهة', 'المنصب', 'الهاتف', 'الموقع', 'أدواتك الحالية', 'التوقيت', 'الميزانية', 'الاستضافة', 'قطاعك', 'حجم جهتك', 'الإدارة', 'تصنيف البيانات', 'رقم الطرح', 'نوع الطلب', 'الأهداف', 'الخدمات المقترحة', 'موعد الاستشارة', 'لغتك', 'موافقتك', 'جئت منها', 'utm_source', 'utm_medium', 'utm_campaign',
+        'صفتك عند التواصل', 'نوع النموذج', 'المنطقة الزمنية', 'مفتاح الطلب', 'رقم عشوائي', 'لمنع حفظ الطلب نفسه مرتين', 'رسالتك وآخر رسائل المحادثة', 'رقم الطلب والبريد']
+      : ['name', 'email', 'organization', 'role', 'phone', 'website', 'current tools', 'timeline', 'budget', 'hosting', 'industry', 'organization size', 'department', 'data classification', 'procurement reference', 'request type', 'goals', 'recommended services', 'consultation date', 'language', 'consent', 'page on this site you came from', 'utm_source', 'utm_medium', 'utm_campaign',
+        'who you are reaching out as', 'which form you used', 'time zone', 'request key', 'random id', 'stop the same request being saved twice', 'last few messages of the chat', 'request reference and email'];
     const missing = words.filter(w => !body.includes(w));
     assert.deepEqual(missing, [], 'missing in the notice');
   });
