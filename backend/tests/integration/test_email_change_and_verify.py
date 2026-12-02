@@ -8,8 +8,10 @@ with a way forward. A save that does not change the email (names only) needs no 
 import re
 import time
 from pathlib import Path
+from unittest import mock
 
 import pytest
+from allauth.account.models import EmailAddress
 from django.conf import settings as django_settings
 from django.core import mail
 from rest_framework_simplejwt.tokens import RefreshToken
@@ -129,6 +131,22 @@ def test_the_browser_lands_on_the_portal_page_that_shows_the_reset_line(api):
     shown = portal.split("q.get('verified') === '1'", 1)[1].split("q.get('verified') === '0'", 1)[0]
     assert f"t('{RESET_LINE}')" in shown and "href: '#forgot'" in shown  # the line and the reset link, together
     assert f"'{RESET_LINE}': '{RESET_LINE_AR}'" in portal  # and its Arabic text
+
+
+def test_a_failing_sign_out_leaves_the_address_unverified_and_the_link_usable(api):
+    account, link = sign_up(api)
+    access = earlier_pair(account)[1]
+    failing = mock.patch("apps.accounts.services.end_sign_ins_after_password_change", side_effect=RuntimeError("boom"))
+    with failing:
+        r = api.get(link, HTTP_ACCEPT="application/json")
+    assert r.status_code == 500  # the API error handler answers with the 500 envelope
+    assert not EmailAddress.objects.filter(user=account, verified=True).exists()  # confirm rolled back too
+    assert api.get(ME, HTTP_AUTHORIZATION=f"Bearer {access}").status_code == 200  # nothing half done
+
+    again = api.get(link, HTTP_ACCEPT="application/json")  # the link was not used up
+    assert again.status_code == 200
+    assert EmailAddress.objects.filter(user=account, verified=True).exists()
+    assert api.get(ME, HTTP_AUTHORIZATION=f"Bearer {access}").status_code == 401
 
 
 def test_names_and_the_same_email_need_no_password(auth_client, user):

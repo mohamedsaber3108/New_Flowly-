@@ -257,19 +257,23 @@ class VerifyEmailView(APIView):
         responses={200: OpenApiTypes.OBJECT, 400: OpenApiTypes.OBJECT},
     )
     def get(self, request, key):
-        address = services.confirm_email(key, request._request)
         wants_html = "text/html" in request.headers.get("Accept", "") and "application/json" not in request.headers.get(
             "Accept", ""
         )
-        if address is None:
-            if wants_html:
-                return HttpResponseRedirect(f"{settings.SITE_URL}/account/?verified=0")
-            return envelope("This verification link is invalid or has expired.", None, 400)
         # Decision A (verification-link takeover, see SR-03): whoever made the account may not be the person who owns
         # the inbox. The click proves the inbox, so every sign-in made before it ends (the SR-01/SR-02 cut-off), and
         # the page tells the person to reset the password if they did not create the account. Normal sign-up still
         # works: the person signs in again with their own password.
-        services.end_sign_ins_after_password_change(address.user, "email_verified")
+        # Confirm and sign-out are one transaction: if the sign-out fails, the address stays unverified and the link
+        # can be used again (no half state with a used link and old sessions alive).
+        with transaction.atomic():
+            address = services.confirm_email(key, request._request)
+            if address is not None:
+                services.end_sign_ins_after_password_change(address.user, "email_verified")
+        if address is None:
+            if wants_html:
+                return HttpResponseRedirect(f"{settings.SITE_URL}/account/?verified=0")
+            return envelope("This verification link is invalid or has expired.", None, 400)
         if wants_html:
             return HttpResponseRedirect(f"{settings.SITE_URL}/account/?verified=1")
         return Response({"message": VERIFIED_MESSAGE, "data": {"reset_url": f"{settings.SITE_URL}/account/#forgot"}})
