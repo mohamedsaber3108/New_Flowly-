@@ -1,3 +1,5 @@
+import types
+
 from django.contrib import admin
 from django.contrib.auth.admin import UserAdmin as DjangoUserAdmin
 from django.db import transaction
@@ -5,6 +7,7 @@ from unfold.admin import ModelAdmin as UnfoldModelAdmin
 from unfold.forms import AdminOwnPasswordChangeForm, AdminPasswordChangeForm, UserChangeForm, UserCreationForm
 
 from apps.audit import service as audit
+from apps.audit.context import current_request
 from apps.security import lockout
 from apps.security import service as mfa_service
 
@@ -23,9 +26,13 @@ class _EndsSignIns:
     def save(self, commit=True):
         if not commit:
             return super().save(commit=False)
+        # The admin builds these forms without the request; the audit context middleware keeps it for this request.
+        request = current_request()
+        signed_in = getattr(request, "user", None)
+        actor = signed_in if getattr(signed_in, "is_authenticated", False) else None
         with transaction.atomic():
             user = super().save(commit=True)
-            services.end_sign_ins_after_password_change(user, "admin")
+            services.end_sign_ins_after_password_change(user, "admin", actor=actor)
         return user
 
 
@@ -37,7 +44,29 @@ class SignOutOwnPasswordChangeForm(_EndsSignIns, AdminOwnPasswordChangeForm):
     """A signed-in admin changes their own password (the admin's "change password" link)."""
 
 
-admin.site.password_change_form = SignOutOwnPasswordChangeForm
+def _password_change(self, request, extra_context=None):
+    """The admin's own "change password" page with SignOutOwnPasswordChangeForm.
+
+    `admin.site` here is Unfold's UnfoldAdminSite (unfold.apps replaces Django's default site in ready()), and its
+    password_change() hard-codes unfold.forms.AdminOwnPasswordChangeForm, so `password_change_form` is ignored.
+    Same body as Unfold's method, with our form. Bound to this site only, before config/urls.py builds the URLs.
+    """
+    from django.contrib.auth.views import PasswordChangeView
+    from django.urls import reverse
+
+    defaults = {
+        "form_class": SignOutOwnPasswordChangeForm,
+        "success_url": reverse(f"{self.name}:password_change_done", current_app=self.name),
+        "extra_context": {**self.each_context(request), **(extra_context or {})},
+    }
+    if self.password_change_template is not None:
+        defaults["template_name"] = self.password_change_template
+    request.current_app = self.name
+    return PasswordChangeView.as_view(**defaults)(request)
+
+
+admin.site.password_change_form = SignOutOwnPasswordChangeForm  # read by Django's own AdminSite
+admin.site.password_change = types.MethodType(_password_change, admin.site)  # Unfold's site ignores the line above
 
 
 @admin.register(User)

@@ -169,7 +169,7 @@ def admin_client():
 def test_an_owner_setting_a_password_in_the_admin_signs_that_user_out(api):
     customer = UserFactory()
     refresh, access = old_pair(customer)
-    _owner, client = admin_client()
+    owner, client = admin_client()
     body = {"password1": NEW_PASSWORD, "password2": NEW_PASSWORD, "usable_password": "true"}
     r = client.post(f"/{settings.ADMIN_URL}accounts/user/{customer.pk}/password/", body)
     assert r.status_code == 302, r.content.decode()[:300]
@@ -178,20 +178,31 @@ def test_an_owner_setting_a_password_in_the_admin_signs_that_user_out(api):
     assert customer.check_password(NEW_PASSWORD)
     assert refreshed(api, refresh) == 401
     assert api.get(f"{V1}/users/me/", **bearer(access)).status_code == 401
-    assert AuditEntry.objects.filter(target_id=str(customer.pk), after__via="admin").exists()
+    entry = AuditEntry.objects.get(action=AuditEntry.Action.TOKENS_REVOKED, after__via="admin")
+    assert (entry.actor_id, entry.actor_label) == (owner.pk, owner.email)  # the owner who changed it
+    assert (entry.target_type, entry.target_id) == ("user", str(customer.pk))  # the account that was changed
 
 
-def test_an_admin_changing_their_own_password_signs_their_tokens_out(api):
+def test_an_admin_changing_their_own_password_signs_their_tokens_out(api, settings):
     owner, client = admin_client()
-    refresh = old_pair(owner)[0]
+    # A superuser is a team account. Before this fix the test passed for the wrong reason: a team refresh token sent
+    # in the body is refused when ALLOW_STAFF_BEARER is off, and one without session claims is refused by the
+    # session limits. Both are switched off here (bearer allowed, team claims), so a 401 below can only come from
+    # the blacklist and the cut-off that the own-password form adds.
+    settings.ALLOW_STAFF_BEARER = True
+    assert refreshed(api, old_pair(owner, team=True)[0]) == 200  # such a token works before the change
+    refresh = old_pair(owner, team=True)[0]  # another device, checked after the change
     body = {"old_password": PASSWORD, "new_password1": NEW_PASSWORD, "new_password2": NEW_PASSWORD}
     r = client.post(f"/{settings.ADMIN_URL}password_change/", body)
     assert r.status_code == 302, r.content.decode()[:300]
 
     owner.refresh_from_db()
     assert owner.check_password(NEW_PASSWORD)
+    assert owner.tokens_valid_after is not None  # the own-password form ran (it sets the cut-off)
     assert refreshed(api, refresh) == 401
     assert client.get(f"/{settings.ADMIN_URL}").status_code == 200  # this admin browser session stays signed in
+    entry = AuditEntry.objects.get(action=AuditEntry.Action.TOKENS_REVOKED, after__via="admin")
+    assert entry.actor_id == owner.pk and entry.target_id == str(owner.pk)  # own change: actor and target are one
 
 
 # --- one transaction: a failing sign-out leaves the old password (Reviewer round 1) -----------------------------------

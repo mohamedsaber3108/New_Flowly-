@@ -179,7 +179,7 @@ PASSWORD_CHANGE_VIA = {
 }
 
 
-def end_sign_ins_after_password_change(user, via):
+def end_sign_ins_after_password_change(user, via, actor=None):
     """SR-02: a new password signs out every device. Call it right after the new password is saved: every
     outstanding refresh token is blacklisted and every access token issued before this second is refused (the
     `tokens_valid_after` cut-off from SR-01). Django sessions end on their own, because they are tied to the password
@@ -192,7 +192,7 @@ def end_sign_ins_after_password_change(user, via):
         session_cookie.revoke_access_before(user)
         audit.record(
             audit.A.TOKENS_REVOKED,
-            actor=user,
+            actor=actor or user,  # `actor`: who changed it (an owner in the admin); default: the person themselves
             target=user,
             after={"revoked": revoked, "via": via},
             reason=PASSWORD_CHANGE_VIA[via],
