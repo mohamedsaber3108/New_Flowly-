@@ -1,23 +1,50 @@
 from django.contrib import admin
 from django.contrib.auth.admin import UserAdmin as DjangoUserAdmin
+from django.db import transaction
 from unfold.admin import ModelAdmin as UnfoldModelAdmin
-from unfold.forms import AdminPasswordChangeForm, UserChangeForm, UserCreationForm
+from unfold.forms import AdminOwnPasswordChangeForm, AdminPasswordChangeForm, UserChangeForm, UserCreationForm
 
 from apps.audit import service as audit
 from apps.security import lockout
 from apps.security import service as mfa_service
 
+from . import services
 from .models import User
 
 # Fields whose change gives or removes access. Any change is audited, fail closed.
 ACCESS_FIELDS = ("role", "status", "is_active", "is_staff", "is_superuser", "is_deleted")
 
 
+class _EndsSignIns:
+    """SR-02 in the Django admin: a password set here signs out every device of that user (refresh tokens
+    blacklisted, the tokens_valid_after cut-off set). The new password and the revocation are one transaction:
+    if the revocation fails, the password is not changed either."""
+
+    def save(self, commit=True):
+        if not commit:
+            return super().save(commit=False)
+        with transaction.atomic():
+            user = super().save(commit=True)
+            services.end_sign_ins_after_password_change(user, "admin")
+        return user
+
+
+class SignOutPasswordChangeForm(_EndsSignIns, AdminPasswordChangeForm):
+    """An owner sets another user's password (UserAdmin "change password" page)."""
+
+
+class SignOutOwnPasswordChangeForm(_EndsSignIns, AdminOwnPasswordChangeForm):
+    """A signed-in admin changes their own password (the admin's "change password" link)."""
+
+
+admin.site.password_change_form = SignOutOwnPasswordChangeForm
+
+
 @admin.register(User)
 class UserAdmin(DjangoUserAdmin, UnfoldModelAdmin):
     form = UserChangeForm
     add_form = UserCreationForm
-    change_password_form = AdminPasswordChangeForm
+    change_password_form = SignOutPasswordChangeForm
     model = User
 
     actions = ["reset_two_step_verification", "clear_sign_in_lock"]

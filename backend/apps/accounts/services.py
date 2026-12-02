@@ -175,6 +175,7 @@ PASSWORD_CHANGE_VIA = {
     "api_reset": "Password reset (API): every earlier sign-in ended (SR-02)",
     "page_reset": "Password reset (emailed page): every earlier sign-in ended (SR-02)",
     "change": "Password changed while signed in: every earlier sign-in ended (SR-02)",
+    "admin": "Password set in the Django admin: every earlier sign-in ended (SR-02)",
 }
 
 

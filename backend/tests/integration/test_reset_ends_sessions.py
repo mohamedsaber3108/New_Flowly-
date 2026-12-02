@@ -8,13 +8,17 @@ Customers (bearer tokens) and team members (cookies, and the team routes behind 
 
 import re
 import time
+from unittest import mock
 
 import pytest
+from django.conf import settings
 from django.core import mail
 from django.test import Client
 from rest_framework_simplejwt.tokens import RefreshToken
 
 from apps.accounts import session_cookie, session_limits
+from apps.accounts.admin import SignOutPasswordChangeForm
+from apps.accounts.models import User
 from apps.audit.models import AuditEntry
 from tests.factories import PASSWORD, StaffFactory, UserFactory
 
@@ -48,12 +52,12 @@ def team_device(refresh, access):
     return client
 
 
-def reset_by_api(api, user):
+def reset_by_api(api, user, expect=200):
     api.post(f"{V1}/auth/password/reset/", {"email": user.email}, format="json")
     uid, token = re.search(r"/accounts/reset/([^/]+)/([^/\s]+)/", mail.outbox[-1].body).groups()
     body = {"uid": uid, "token": token, "new_password": NEW_PASSWORD}
     r = api.post(f"{V1}/auth/password/reset/confirm/", body, format="json")
-    assert r.status_code == 200
+    assert r.status_code == expect
     return r
 
 
@@ -150,6 +154,91 @@ def test_refresh_refuses_a_token_issued_before_the_cut_off_even_if_not_blacklist
     late = str(RefreshToken.for_user(customer))  # issued now (same second or later)
     assert refreshed(api, early) == 401
     assert refreshed(api, late) == 200
+
+
+# --- Django admin (Reviewer round 1) ---------------------------------------------------------------------------------
+
+
+def admin_client():
+    owner = User.objects.create_superuser(email="admin.owner@example.test", password=PASSWORD)
+    client = Client()
+    client.force_login(owner)
+    return owner, client
+
+
+def test_an_owner_setting_a_password_in_the_admin_signs_that_user_out(api):
+    customer = UserFactory()
+    refresh, access = old_pair(customer)
+    _owner, client = admin_client()
+    body = {"password1": NEW_PASSWORD, "password2": NEW_PASSWORD, "usable_password": "true"}
+    r = client.post(f"/{settings.ADMIN_URL}accounts/user/{customer.pk}/password/", body)
+    assert r.status_code == 302, r.content.decode()[:300]
+
+    customer.refresh_from_db()
+    assert customer.check_password(NEW_PASSWORD)
+    assert refreshed(api, refresh) == 401
+    assert api.get(f"{V1}/users/me/", **bearer(access)).status_code == 401
+    assert AuditEntry.objects.filter(target_id=str(customer.pk), after__via="admin").exists()
+
+
+def test_an_admin_changing_their_own_password_signs_their_tokens_out(api):
+    owner, client = admin_client()
+    refresh = old_pair(owner)[0]
+    body = {"old_password": PASSWORD, "new_password1": NEW_PASSWORD, "new_password2": NEW_PASSWORD}
+    r = client.post(f"/{settings.ADMIN_URL}password_change/", body)
+    assert r.status_code == 302, r.content.decode()[:300]
+
+    owner.refresh_from_db()
+    assert owner.check_password(NEW_PASSWORD)
+    assert refreshed(api, refresh) == 401
+    assert client.get(f"/{settings.ADMIN_URL}").status_code == 200  # this admin browser session stays signed in
+
+
+# --- one transaction: a failing sign-out leaves the old password (Reviewer round 1) -----------------------------------
+
+FAIL = mock.patch("apps.accounts.services.end_sign_ins_after_password_change", side_effect=RuntimeError("boom"))
+
+
+def test_a_failing_sign_out_rolls_back_the_api_reset(api):
+    customer = UserFactory()
+    # The API error handler turns the exception into a 500 envelope; the password must not have changed.
+    with FAIL:
+        reset_by_api(api, customer, expect=500)
+    customer.refresh_from_db()
+    assert customer.check_password(PASSWORD) and not customer.check_password(NEW_PASSWORD)
+
+
+def test_a_failing_sign_out_rolls_back_the_password_change(api):
+    customer = UserFactory()
+    access = old_pair(customer)[1]
+    body = {"current_password": PASSWORD, "new_password": NEW_PASSWORD}
+    with FAIL:
+        r = api.post(f"{V1}/users/me/change-password/", body, format="json", **bearer(access))
+    assert r.status_code == 500
+    customer.refresh_from_db()
+    assert customer.check_password(PASSWORD)
+
+
+def test_a_failing_sign_out_rolls_back_the_emailed_page_reset(api):
+    customer = UserFactory()
+    api.post(f"{V1}/auth/password/reset/", {"email": customer.email}, format="json")
+    link = re.search(r"/accounts/reset/[^\s]+/", mail.outbox[-1].body).group(0)
+    browser = Client()
+    page = browser.get(link, follow=True)
+    with FAIL, pytest.raises(RuntimeError):
+        browser.post(page.request["PATH_INFO"], {"new_password1": NEW_PASSWORD, "new_password2": NEW_PASSWORD})
+    customer.refresh_from_db()
+    assert customer.check_password(PASSWORD)
+
+
+def test_a_failing_sign_out_rolls_back_the_admin_password_form():
+    customer = UserFactory()
+    data = {"password1": NEW_PASSWORD, "password2": NEW_PASSWORD, "usable_password": "true"}
+    form = SignOutPasswordChangeForm(customer, data=data)
+    assert form.is_valid(), form.errors
+    with FAIL, pytest.raises(RuntimeError):
+        form.save()
+    assert User.objects.get(pk=customer.pk).check_password(PASSWORD)
 
 
 def test_the_audit_entry_has_counts_only(api):
