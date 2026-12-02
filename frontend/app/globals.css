@@ -27,13 +27,14 @@ html[dir=rtl] body{font-family:'Readex Pro','Inter Tight',Arial,sans-serif;line-
 @media print{.site-header,.footer,.assistant-root,.button,.wizard-controls,.skip-link{display:none!important}body{background:#fff;color:#222}.wrap{width:100%}.section{padding:30px 0}.hero{min-height:0}.service-card{break-inside:avoid}.catalog-grid{grid-template-columns:1fr 1fr}.cta-section{display:none}.page-hero{padding:20px 0}p{color:#555}.sculpture>img{animation:none}.hero-bottom{margin:0}}
 .header-cta{white-space:nowrap;flex-shrink:0}
 @media(max-width:430px){.header-cta{display:none}.header-inner .brand{flex-shrink:0}.header-actions{gap:10px;flex-shrink:0}}
-/* FLW-FUX-09: contrast and focus. Brand colours are NOT changed here (orange #ce4816 / #ed541d, sage #e9ede4 / #293326).
+/* FLW-FUX-09: contrast and focus. The ring rule below uses :where(...) so it adds no specificity: every class rule (the admin's
+   `.adm :focus-visible`, `.adm-tablewrap:focus-visible`, ...) wins over it and keeps its own ring. Brand colours are NOT changed here (orange #ce4816 / #ed541d, sage #e9ede4 / #293326).
    Only non-brand text tokens move: --muted (was #6b6d62: 4.0 to 4.5 on peach, soft and sage), --accent-text (was #be3b0e: 4.4 on peach),
    and the new --sage-ink for text on the sage card. --focus-ring is the one focus ring used for every control, both themes
    (--focus is #a43f16 in light and #ffac83 in dark: at least 5:1 on every page surface). Ratios: docs/CONTRAST_NOTES.md. */
 :root{--muted:#62645a;--action:#ce4816;--accent-text:#b0360c;--sage-ink:#55634a;--focus-ring:2px solid var(--focus);--focus-ring-offset:5px}
 :root[data-theme=dark]{--muted:#afb5a8;--action:#ce4816;--accent-text:#ffac83;--sage-ink:#b3c4a3}
-:is(button,a,input,textarea,select,summary,[tabindex],[role=button],[role=tab],[role=menuitem]):focus-visible{outline:var(--focus-ring);outline-offset:var(--focus-ring-offset)}
+:where(button,a,input,textarea,select,summary,[tabindex],[role=button],[role=tab],[role=menuitem]):focus-visible{outline:var(--focus-ring);outline-offset:var(--focus-ring-offset)}
 input::placeholder,textarea::placeholder{color:var(--muted);opacity:1}
 .insight-meta>span,.filter-tabs>button>span{opacity:1}
 .ia0{color:var(--sage-ink)}

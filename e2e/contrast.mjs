@@ -22,8 +22,19 @@ assert(fs.existsSync(path.join(dist, 'index.html')), 'Build first: ' + dist);
 
 const mime = {'.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml',
   '.png': 'image/png', '.woff2': 'font/woff2', '.woff': 'font/woff', '.ttf': 'font/ttf', '.json': 'application/json'};
-const server = http.createServer((req, res) => {
+const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://x');
+  // A tiny fake of the sign-in routes, so the admin shell (and its Ctrl-K palette) can be opened offline.
+  const send = (status, body, headers = {}) => { res.writeHead(status, {'Content-Type': 'application/json', ...headers}); res.end(JSON.stringify(body)); };
+  const cookie = /sid=(\w+)/.exec(req.headers.cookie || '')?.[1] || '';
+  if (url.pathname === '/api/health') return send(200, {sharedAdminToken: false});
+  if (url.pathname === '/api/v1/auth/login/') {
+    let raw = ''; for await (const c of req) raw += c; const b = JSON.parse(raw || '{}');
+    if (b.email !== 'owner@example.test' || b.password !== 'pw-ok-123') return send(401, {success: false, data: null, message: 'Invalid email or password.', errors: {code: 'invalid_credentials'}});
+    return send(200, {success: true, data: {session_seconds: 1800, user: {email: b.email, role: 'owner'}}, message: '', errors: null}, {'Set-Cookie': 'sid=owner; Path=/'});
+  }
+  if (url.pathname === '/api/v1/auth/token/refresh/') return cookie ? send(200, {success: true, data: {session_seconds: 1800}}) : send(401, {success: false, message: 'No session.', errors: {code: 'session_expired'}});
+  if (url.pathname === '/api/v1/users/me/') return cookie ? send(200, {success: true, data: {email: 'owner@example.test', role: 'owner'}}) : send(401, {success: false, message: 'Sign in.', errors: null});
   if (url.pathname.startsWith('/api/')) { res.writeHead(404, {'Content-Type': 'application/json'}); return res.end('{"error":"offline"}'); }
   const file = path.join(dist, path.normalize(url.pathname));
   const target = file.startsWith(dist) && fs.existsSync(file) && fs.statSync(file).isFile() ? file : path.join(dist, 'index.html');
@@ -99,6 +110,48 @@ for (const theme of ['light', 'dark']) {
   const focusColour = toHex('rgb(' + (rgb(tk['--focus']).join(',')) + ')');
   const bad = seen.filter(s => s.vis && !(s.w === '2px' && s.st === 'solid' && toHex(s.c) === focusColour));
   note(`${theme}: every keyboard-focused control (${seen.length} tried) draws the same 2px ring in --focus`, seen.length >= 6 && bad.length === 0, JSON.stringify(bad.slice(0, 2)));
+  await ctx.close();
+}
+
+// --- The admin keeps its own focus rules. The site-wide ring is wrapped in :where(...) (no specificity), so a class rule
+// such as `.adm :focus-visible` (2px ring, offset 2px) always wins over it. The site ring has offset 5px, so an offset of
+// 5px inside the admin would mean the site rule overrode the admin rule.
+{
+  const ctx = await browser.newContext({viewport: {width: 1366, height: 900}});
+  const page = await ctx.newPage();
+  const problems = [];
+  page.on('pageerror', e => problems.push(e.message));
+  await page.goto(BASE + '/admin', {waitUntil: 'networkidle'});
+  await page.locator('input[type="email"]').fill('owner@example.test');
+  await page.locator('input[type="password"]').fill('pw-ok-123');
+  await page.locator('form button.adm-btn.primary').click();
+  await page.waitForSelector('.adm-side');
+  const ring = () => page.evaluate(() => { const e = document.activeElement, s = getComputedStyle(e); return {cls: e.className, tag: e.tagName, style: s.outlineStyle, w: s.outlineWidth, o: s.outlineOffset, inAdm: !!e.closest('.adm'), vis: e.matches(':focus-visible')}; });
+
+  // 1. a class-styled admin control, reached with the keyboard, keeps the admin ring (2px, offset 2px)
+  let seen = null;
+  for (let i = 0; i < 20 && !seen; i++) {
+    await page.keyboard.press('Tab');
+    const r = await ring();
+    if (r.inAdm && r.vis && /\badm-(btn|icon)\b/.test(String(r.cls))) seen = r;
+  }
+  note('admin: a keyboard-focused .adm-btn keeps the admin ring (2px solid, offset 2px), not the site ring (offset 5px)',
+    !!seen && seen.style === 'solid' && seen.w === '2px' && seen.o === '2px', JSON.stringify(seen));
+
+  // 2. a class-styled control that is also in the site-wide list (a link in the side navigation) keeps the admin ring
+  await page.locator('.adm-side nav a').first().focus();
+  await page.keyboard.press('Shift+Tab'); await page.keyboard.press('Tab'); // keyboard modality, back on the link
+  const link = await ring();
+  note('admin: a side-navigation link keeps the admin ring (offset 2px)', link.inAdm && (!link.vis || (link.style === 'solid' && link.o === '2px')), JSON.stringify(link));
+
+  // 3. the command palette input never gets the site ring (offset 5px)
+  await page.keyboard.press('Control+K');
+  await page.waitForSelector('.adm-palette input');
+  const pal = await ring();
+  note('admin: the palette input is focused and does not get the site ring (offset 5px)', pal.tag === 'INPUT' && pal.o !== '5px', JSON.stringify(pal));
+  // Reported for the Lead: the admin file sets `outline:none` on this input, but `.adm :focus-visible` (specificity 0,2,0) is stronger.
+  console.log(`     palette input outline now: ${pal.style} ${pal.w} offset ${pal.o}`);
+  note('admin: no page errors', problems.length === 0, problems.join('; '));
   await ctx.close();
 }
 
