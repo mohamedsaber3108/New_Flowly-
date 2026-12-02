@@ -4,7 +4,8 @@
 #
 #   sudo bash /var/www/flowly/deploy/deploy.sh
 #
-# Optional: BRANCH (default main), APP_USER, APP_DIR, FRONTEND_DIR.
+# Optional: BRANCH (default main), APP_USER, APP_DIR, FRONTEND_DIR, EXPECTED_SHA (the commit you mean to deploy:
+# the root-owned backup copy is refused when HEAD is not that commit).
 # Records the previous commit in .deploy/previous so rollback.sh can restore it.
 #
 # Root and the app user (SR-04): git, pip, migrate and collectstatic run as the app user. The nightly backup runs a
@@ -68,26 +69,46 @@ echo "==> ensure nightly backup cron"
 chmod +x "$APP_DIR"/deploy/*.sh
 # SR-04: the nightly job must not run a file the app user can change. backup.sh needs root (it reads the database
 # as the postgres user and writes /var/backups/flowly), so the cron runs a root-owned copy. The copy is taken from
-# the git object of the commit being deployed (git show HEAD:deploy/backup.sh), not from the working tree, so an
+# the git object of the commit being deployed (git show <sha>:deploy/backup.sh), not from the working tree, so an
 # edited file on disk is never copied; its sha256 is printed here. The backup log is a root-owned file in /var/log
 # (the app-owned /var/log/flowly is not used for it). The same block is in rollback.sh and ec2-setup.sh.
+# git pull --ff-only keeps a local commit that is ahead of origin as HEAD, so the copy is taken only when HEAD is
+# exactly origin/BRANCH after the fetch, and (when the person deploying sets EXPECTED_SHA) exactly that commit.
+# The cron file is written to a dot-named temp file in /etc/cron.d (cron ignores names with a dot) and renamed into
+# place, so cron never reads a half-written file.
 install_backup_copy() {
-  local bin=/usr/local/sbin/flowly-backup log=/var/log/flowly-backup.log tmp commit sum
+  local bin=/usr/local/sbin/flowly-backup log=/var/log/flowly-backup.log cron=/etc/cron.d/flowly-backup
+  local tmp head want expected sum crontmp
   [ -d "$APP_DIR/.git" ] || { echo "no git repository in ${APP_DIR}: the copy is only ever taken from a commit" >&2; return 1; }
-  commit="$(as_app git -C "$APP_DIR" rev-parse --short HEAD)" || return 1
+  head="$(as_app git -C "$APP_DIR" rev-parse --verify "HEAD^{commit}")" || return 1
+  want="$(as_app git -C "$APP_DIR" rev-parse --verify --quiet "refs/remotes/origin/${BRANCH}^{commit}")" ||
+    { echo "origin/${BRANCH} is not known after the fetch: no copy taken" >&2; return 1; }
+  if [ "$head" != "$want" ]; then
+    echo "HEAD ${head:0:7} is not origin/${BRANCH} ${want:0:7} (a local commit?): no copy taken" >&2
+    return 1
+  fi
+  if [ -n "${EXPECTED_SHA:-}" ]; then
+    [[ "$EXPECTED_SHA" =~ ^[0-9a-f]{7,40}$ ]] || { echo "EXPECTED_SHA must be a hex commit hash" >&2; return 1; }
+    expected="$(as_app git -C "$APP_DIR" rev-parse --verify --quiet "${EXPECTED_SHA}^{commit}")" ||
+      { echo "EXPECTED_SHA ${EXPECTED_SHA} is not a known commit: no copy taken" >&2; return 1; }
+    [ "$expected" = "$head" ] || { echo "HEAD ${head:0:7} is not EXPECTED_SHA ${EXPECTED_SHA}: no copy taken" >&2; return 1; }
+  fi
   tmp="$(mktemp)" || return 1
-  if ! as_app git -C "$APP_DIR" show "HEAD:deploy/backup.sh" > "$tmp" || [ ! -s "$tmp" ]; then
+  if ! as_app git -C "$APP_DIR" show "${head}:deploy/backup.sh" > "$tmp" || [ ! -s "$tmp" ]; then
     rm -f -- "$tmp"
     return 1
   fi
   install -o root -g root -m 0755 "$tmp" "$bin" || { rm -f -- "$tmp"; return 1; }
   rm -f -- "$tmp"
   [ -e "$log" ] || install -o root -g root -m 0640 /dev/null "$log" || return 1
-  echo "23 2 * * * root DB_NAME=${DB_NAME:-flowly} MEDIA_DIR=${MEDIA_DIR:-/var/www/flowly-media} $bin >> $log 2>&1" \
-    > /etc/cron.d/flowly-backup || return 1
-  chmod 644 /etc/cron.d/flowly-backup || return 1
+  crontmp="$(mktemp /etc/cron.d/.flowly-backup.XXXXXX)" || return 1
+  if ! { echo "23 2 * * * root DB_NAME=${DB_NAME:-flowly} MEDIA_DIR=${MEDIA_DIR:-/var/www/flowly-media} $bin >> $log 2>&1" \
+      > "$crontmp" && chmod 644 "$crontmp" && mv -f -- "$crontmp" "$cron"; }; then
+    rm -f -- "$crontmp"
+    return 1
+  fi
   sum="$(sha256sum "$bin" | cut -d' ' -f1)" || return 1
-  echo "backup copy installed: $bin from commit $commit, sha256 $sum"
+  echo "backup copy installed: $bin from commit ${head:0:7}, sha256 $sum"
 }
 if ! install_backup_copy; then
   echo "WARNING: the root-owned backup copy and its cron file were NOT refreshed; the cron keeps its previous line." >&2

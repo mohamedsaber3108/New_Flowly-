@@ -29,6 +29,8 @@ if [ -z "$TARGET" ] && [ -f "$APP_DIR/.deploy/previous" ]; then
 fi
 [ -n "$TARGET" ] || { echo "Pass a commit hash: bash rollback.sh <commit>"; exit 1; }
 as_app git -C "$APP_DIR" cat-file -e "${TARGET}^{commit}" || { echo "Unknown commit: $TARGET"; exit 1; }
+# The full hash of the commit the person asked for. The backup copy below is taken from this commit, not from HEAD.
+TARGET_SHA="$(as_app git -C "$APP_DIR" rev-parse --verify "${TARGET}^{commit}")"
 
 echo "==> git checkout ${TARGET}"
 as_app git -C "$APP_DIR" checkout --detach "$TARGET"
@@ -60,23 +62,29 @@ nginx -t && systemctl reload nginx
 # of the commit we just checked out (same block as deploy.sh), so the cron never points at an old copy or at the app
 # tree after a rollback. This runs AFTER the restart, and a failure here is only a warning: a rollback always
 # restarts the app first.
+# The cron file is written to a dot-named temp file in /etc/cron.d (cron ignores names with a dot) and renamed into
+# place, so cron never reads a half-written file.
 install_backup_copy() {
-  local bin=/usr/local/sbin/flowly-backup log=/var/log/flowly-backup.log tmp commit sum
+  local bin=/usr/local/sbin/flowly-backup log=/var/log/flowly-backup.log cron=/etc/cron.d/flowly-backup
+  local tmp sum crontmp
   [ -d "$APP_DIR/.git" ] || { echo "no git repository in ${APP_DIR}: the copy is only ever taken from a commit" >&2; return 1; }
-  commit="$(as_app git -C "$APP_DIR" rev-parse --short HEAD)" || return 1
+  [[ "$TARGET_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "no full commit hash for ${TARGET}: no copy taken" >&2; return 1; }
   tmp="$(mktemp)" || return 1
-  if ! as_app git -C "$APP_DIR" show "HEAD:deploy/backup.sh" > "$tmp" || [ ! -s "$tmp" ]; then
+  if ! as_app git -C "$APP_DIR" show "${TARGET_SHA}:deploy/backup.sh" > "$tmp" || [ ! -s "$tmp" ]; then
     rm -f -- "$tmp"
     return 1
   fi
   install -o root -g root -m 0755 "$tmp" "$bin" || { rm -f -- "$tmp"; return 1; }
   rm -f -- "$tmp"
   [ -e "$log" ] || install -o root -g root -m 0640 /dev/null "$log" || return 1
-  echo "23 2 * * * root DB_NAME=${DB_NAME:-flowly} MEDIA_DIR=${MEDIA_DIR:-/var/www/flowly-media} $bin >> $log 2>&1" \
-    > /etc/cron.d/flowly-backup || return 1
-  chmod 644 /etc/cron.d/flowly-backup || return 1
+  crontmp="$(mktemp /etc/cron.d/.flowly-backup.XXXXXX)" || return 1
+  if ! { echo "23 2 * * * root DB_NAME=${DB_NAME:-flowly} MEDIA_DIR=${MEDIA_DIR:-/var/www/flowly-media} $bin >> $log 2>&1" \
+      > "$crontmp" && chmod 644 "$crontmp" && mv -f -- "$crontmp" "$cron"; }; then
+    rm -f -- "$crontmp"
+    return 1
+  fi
   sum="$(sha256sum "$bin" | cut -d' ' -f1)" || return 1
-  echo "backup copy installed: $bin from commit $commit, sha256 $sum"
+  echo "backup copy installed: $bin from commit ${TARGET_SHA:0:7}, sha256 $sum"
 }
 echo "==> reinstall the root-owned backup copy and its cron file"
 if ! install_backup_copy; then
