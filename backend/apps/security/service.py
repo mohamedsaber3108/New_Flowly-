@@ -1,4 +1,4 @@
-"""Two-step verification for owner and staff: TOTP (RFC 6238) plus 10 single-use recovery codes.
+"""Two-step verification for owner, staff and viewer: TOTP (RFC 6238) plus 10 single-use recovery codes.
 
 No extra package: TOTP is HMAC-SHA1 over a 30-second counter (about 15 lines), checked against the RFC test vectors.
 The secret is encrypted at rest with Fernet (the `cryptography` package that is already installed); the key comes from
@@ -33,7 +33,9 @@ DIGITS = 6
 DRIFT_STEPS = 1  # accept the previous and the next 30 s step (clock drift)
 RECOVERY_CODE_COUNT = 10
 RECOVERY_ALPHABET = "abcdefghjkmnpqrstuvwxyz23456789"  # no look-alike characters
-TEAM_ROLES = ("owner", "staff")
+# SR-05: viewers read every lead too, so they need a second factor like owner and staff (still only while
+# REQUIRE_STAFF_MFA is on, or once they have enrolled).
+TEAM_ROLES = ("owner", "staff", "viewer")
 
 
 class AlreadyEnrolled(Exception):
@@ -56,7 +58,7 @@ def has_confirmed_device(user):
 
 
 def enrollment_required(user):
-    """Owner/staff with no confirmed device, while the owner has switched REQUIRE_STAFF_MFA on."""
+    """Owner/staff/viewer with no confirmed device, while the owner has switched REQUIRE_STAFF_MFA on."""
     return bool(settings.REQUIRE_STAFF_MFA and is_team_user(user) and not has_confirmed_device(user))
 
 
