@@ -41,7 +41,8 @@ def test_patch_me_cannot_escalate_role(auth_client, user):
 
 
 def test_patch_me_email_change_requires_reverification(auth_client, user):
-    r = auth_client.patch(ME, {"email": "Fresh@Example.test"}, format="json")
+    # SR-03: an email change needs the current password (test_email_change_and_verify.py has the refusals)
+    r = auth_client.patch(ME, {"email": "Fresh@Example.test", "current_password": PASSWORD}, format="json")
     assert r.status_code == 200
     user.refresh_from_db()
     assert user.email == "fresh@example.test"

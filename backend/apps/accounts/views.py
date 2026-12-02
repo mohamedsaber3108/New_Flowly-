@@ -45,6 +45,9 @@ from .serializers import (
 
 logger = logging.getLogger(__name__)
 AUTH = ["auth"]
+VERIFIED_MESSAGE = "Email verified. If you did not create this account, reset your password now."
+EMAIL_CHANGE_NEEDS_PASSWORD = "Enter your current password to change your email."
+EMAIL_CHANGE_NO_PASSWORD = "Your account has no password. Set one with “Forgot password” first, then change your email."
 
 
 class _Public(GenericAPIView):
@@ -254,17 +257,26 @@ class VerifyEmailView(APIView):
         responses={200: OpenApiTypes.OBJECT, 400: OpenApiTypes.OBJECT},
     )
     def get(self, request, key):
-        address = services.confirm_email(key, request._request)
         wants_html = "text/html" in request.headers.get("Accept", "") and "application/json" not in request.headers.get(
             "Accept", ""
         )
+        # Decision A (verification-link takeover, see SR-03): whoever made the account may not be the person who owns
+        # the inbox. The click proves the inbox, so every sign-in made before it ends (the SR-01/SR-02 cut-off), and
+        # the page tells the person to reset the password if they did not create the account. Normal sign-up still
+        # works: the person signs in again with their own password.
+        # Confirm and sign-out are one transaction: if the sign-out fails, the address stays unverified and the link
+        # can be used again (no half state with a used link and old sessions alive).
+        with transaction.atomic():
+            address = services.confirm_email(key, request._request)
+            if address is not None:
+                services.end_sign_ins_after_password_change(address.user, "email_verified")
         if address is None:
             if wants_html:
                 return HttpResponseRedirect(f"{settings.SITE_URL}/account/?verified=0")
             return envelope("This verification link is invalid or has expired.", None, 400)
         if wants_html:
             return HttpResponseRedirect(f"{settings.SITE_URL}/account/?verified=1")
-        return Response({"message": "Email verified.", "data": None})
+        return Response({"message": VERIFIED_MESSAGE, "data": {"reset_url": f"{settings.SITE_URL}/account/#forgot"}})
 
 
 class PasswordResetView(_Public):
@@ -430,6 +442,11 @@ class MeView(GenericAPIView):
         serializer = ProfileUpdateSerializer(request.user, data=request.data, partial=True)
         serializer.is_valid(raise_exception=True)
         old_email = request.user.email
+        new_email = serializer.validated_data.get("email")
+        if new_email and new_email != old_email:
+            refused = self._confirm_email_change(request)
+            if refused:
+                return refused
         user = serializer.save()
         message = "Profile updated."
         if user.email != old_email:
@@ -439,6 +456,29 @@ class MeView(GenericAPIView):
             services.send_verification_email(user, request)
             message = "Profile updated. Verify your new email address."
         return Response({"message": message, "data": UserSerializer(user, context={"request": request}).data})
+
+    @staticmethod
+    def _confirm_email_change(request):
+        """SR-03: a new email needs the current password, so a stolen session alone cannot move the account to
+        another inbox. Wrong passwords count in the shared sign-in lockout (same counters as the login). An account
+        with no password (Google only) is refused with a way forward: set a password first ("forgot password")."""
+        user = request.user
+        email, ip = user.email, gate.ip_of(request)
+        if not user.has_usable_password():
+            return envelope(
+                EMAIL_CHANGE_NO_PASSWORD, {"current_password": [EMAIL_CHANGE_NO_PASSWORD], "code": "no_password"}, 400
+            )
+        try:
+            gate.ensure_not_locked(email, ip)
+        except gate.Refused as refused:
+            return envelope(refused.message, {"code": refused.code}, refused.status)
+        password = request.data.get("current_password") if isinstance(request.data, dict) else None
+        if not password:
+            return envelope(EMAIL_CHANGE_NEEDS_PASSWORD, {"current_password": [EMAIL_CHANGE_NEEDS_PASSWORD]}, 400)
+        if not user.check_password(str(password)):
+            gate.password_failed(email, ip)
+            return envelope("Current password is incorrect.", {"current_password": ["Incorrect password."]}, 400)
+        return None
 
     @extend_schema(
         tags=["users"],
