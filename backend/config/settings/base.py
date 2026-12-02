@@ -225,6 +225,14 @@ SPECTACULAR_SETTINGS = {
     ),
     "VERSION": "1.0.0",
     "SERVE_INCLUDE_SCHEMA": False,
+    # SR-10: api/schema/, api/docs/ and api/redoc/ answer only to a signed-in team user (admin session or the staff
+    # sign-in); everyone else gets 404. Open while DEBUG is on.
+    "SERVE_PERMISSIONS": ["apps.core.permissions.TeamDocsPermission"],
+    "SERVE_AUTHENTICATION": [
+        # The Docs* classes treat any sign-in error (bad bearer, expired cookie) as anonymous, so it is a 404 too.
+        "apps.leads.auth.DocsSessionAuthentication",
+        "apps.leads.auth.DocsTeamJWTAuthentication",
+    ],
     "COMPONENT_SPLIT_REQUEST": True,
     "SCHEMA_PATH_PREFIX": r"/api/v1",
     "ENUM_NAME_OVERRIDES": {
