@@ -163,6 +163,44 @@ def _google_claims(code=None, id_token=None, redirect_uri=None):
     return claims
 
 
+def _blacklist_outstanding(user):
+    """Blacklist each refresh token of `user` not blacklisted yet (like revoke_staff_tokens). Returns the count."""
+    from rest_framework_simplejwt.token_blacklist.models import BlacklistedToken, OutstandingToken
+
+    pending = OutstandingToken.objects.filter(user=user, blacklistedtoken__isnull=True)
+    return len(BlacklistedToken.objects.bulk_create([BlacklistedToken(token=t) for t in pending]))
+
+
+PASSWORD_CHANGE_VIA = {
+    "api_reset": "Password reset (API): every earlier sign-in ended (SR-02)",
+    "page_reset": "Password reset (emailed page): every earlier sign-in ended (SR-02)",
+    "change": "Password changed while signed in: every earlier sign-in ended (SR-02)",
+}
+
+
+def end_sign_ins_after_password_change(user, via):
+    """SR-02: a new password signs out every device. Call it right after the new password is saved: every
+    outstanding refresh token is blacklisted and every access token issued before this second is refused (the
+    `tokens_valid_after` cut-off from SR-01). Django sessions end on their own, because they are tied to the password
+    hash. Nothing new is handed out here: the person signs in again with the new password.
+    Fail closed: the audit entry (counts only) is written in the same transaction as the revocation."""
+    from apps.audit import service as audit
+
+    with transaction.atomic():
+        revoked = _blacklist_outstanding(user)
+        session_cookie.revoke_access_before(user)
+        audit.record(
+            audit.A.TOKENS_REVOKED,
+            actor=user,
+            target=user,
+            after={"revoked": revoked, "via": via},
+            reason=PASSWORD_CHANGE_VIA[via],
+            sensitive=True,
+        )
+    logger.info("Password change ended earlier sign-ins of user %s (%s revoked)", user.pk, revoked)
+    return revoked
+
+
 def end_unverified_access(user):
     """SR-01: before Google is linked to an account whose email was never verified, end everything the person who
     made it may hold: the password (made unusable), every outstanding refresh token (blacklisted, like the
@@ -171,13 +209,10 @@ def end_unverified_access(user):
     because a session is bound to the password hash.
     Fail closed: the audit entry is written in the same transaction, so no entry means nothing changed.
     No notice email is sent: there is no account-notice mail template yet (only verify and reset mails exist)."""
-    from rest_framework_simplejwt.token_blacklist.models import BlacklistedToken, OutstandingToken
-
     from apps.audit import service as audit
 
     with transaction.atomic():
-        pending = OutstandingToken.objects.filter(user=user, blacklistedtoken__isnull=True)
-        revoked = len(BlacklistedToken.objects.bulk_create([BlacklistedToken(token=t) for t in pending]))
+        revoked = _blacklist_outstanding(user)
         had_login = user.has_usable_password()
         user.set_unusable_password()
         user.save(update_fields=["password"])

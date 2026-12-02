@@ -1,6 +1,7 @@
 import logging
 
 from django.conf import settings
+from django.contrib.auth import views as auth_views
 from django.http import HttpResponseRedirect
 from django.utils import timezone
 from django.views.generic import TemplateView
@@ -301,6 +302,7 @@ class PasswordResetConfirmView(_Public):
             return envelope("Validation failed.", {"new_password": getattr(exc, "detail", [str(exc)])}, 400)
         user.set_password(data["new_password"])
         user.save(update_fields=["password"])
+        services.end_sign_ins_after_password_change(user, "api_reset")  # SR-02: every other device signs out
         return Response({"message": "Password updated. You can now sign in.", "data": None})
 
 
@@ -494,7 +496,19 @@ class ChangePasswordView(GenericAPIView):
         serializer.is_valid(raise_exception=True)
         request.user.set_password(serializer.validated_data["new_password"])
         request.user.save(update_fields=["password"])
+        # SR-02: every device signs out, this one too (this flow never returned new tokens): sign in again.
+        services.end_sign_ins_after_password_change(request.user, "change")
+        # The message stays the same: portal.js translates it by its exact English text.
         return Response({"message": "Password changed.", "data": None})
+
+
+class ResetPasswordPageView(auth_views.PasswordResetConfirmView):
+    """The emailed reset page (Django's own view). SR-02: once the new password is saved, every device signs out."""
+
+    def form_valid(self, form):
+        response = super().form_valid(form)  # saves the new password
+        services.end_sign_ins_after_password_change(form.user, "page_reset")
+        return response
 
 
 class PortalView(TemplateView):
