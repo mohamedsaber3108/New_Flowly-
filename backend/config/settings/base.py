@@ -240,11 +240,21 @@ CACHES = {
         "BACKEND": "django.core.cache.backends.db.DatabaseCache",
         "LOCATION": "flowly_cache_table",
         # Django's default is 300 entries. When the table is full it deletes the lowest KEYS first (not the oldest),
-        # and every visitor's throttle key adds a row, so counters such as "assistant:model-calls:<day>" and the
-        # sign-in lock counters could be thrown away early and a cap would reset. 50000 rows is a few MB; when it is
+        # and every visitor's throttle key adds a row, so counters such as "assistant:model-calls:<day>" could
+        # be thrown away early and a cap would reset. 50000 rows is a few MB; when it is
         # ever full, only 1 row in 10 is culled.
         "OPTIONS": {"MAX_ENTRIES": 50000, "CULL_FREQUENCY": 10},
-    }
+    },
+    # SR-09: sign-in lockout counters (security/lockout.py) and team session marks (accounts/session_limits.py) live
+    # in their own table, so throttle and assistant keys in "default" can never cull them. Rows here come only from
+    # failed sign-ins (rate limited by auth_login) and team sessions, and expire within 15 minutes or 9 hours; a cull
+    # deletes expired rows first. A cull of live rows would need 1,000,000 live rows, far more than real use.
+    # `manage.py createcachetable` (run by deploy.sh and ec2-setup.sh) creates this table too.
+    "security": {
+        "BACKEND": "django.core.cache.backends.db.DatabaseCache",
+        "LOCATION": "flowly_security_cache",
+        "OPTIONS": {"MAX_ENTRIES": 1_000_000, "CULL_FREQUENCY": 10},
+    },
 }
 
 # --- Flowly business settings ----------------------------------------------
