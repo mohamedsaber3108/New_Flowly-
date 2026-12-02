@@ -171,8 +171,34 @@ systemctl reload nginx || systemctl restart nginx
 
 log "Nightly backups (cron)"
 chmod +x "$APP_DIR"/deploy/*.sh
-echo "23 2 * * * root DB_NAME=$DB_NAME MEDIA_DIR=$MEDIA_DIR $APP_DIR/deploy/backup.sh >> /var/log/flowly/backup.log 2>&1" > /etc/cron.d/flowly-backup
-chmod 644 /etc/cron.d/flowly-backup
+# SR-04: same as deploy.sh and rollback.sh: the cron runs a root-owned copy taken from the git object of HEAD (never
+# the app-tree file), logging to a root-owned file. With an uploaded tree (no git), no cron is written: run
+# deploy.sh from a git checkout later, which installs it.
+install_backup_copy() {
+  local bin=/usr/local/sbin/flowly-backup log=/var/log/flowly-backup.log tmp commit sum crontmp
+  [ -d "$APP_DIR/.git" ] || { echo "no git repository in ${APP_DIR}: the copy is only ever taken from a commit" >&2; return 1; }
+  commit="$(sudo -u "$APP_USER" git -C "$APP_DIR" rev-parse --short HEAD)" || return 1
+  tmp="$(mktemp)" || return 1
+  if ! sudo -u "$APP_USER" git -C "$APP_DIR" show "HEAD:deploy/backup.sh" > "$tmp" || [ ! -s "$tmp" ]; then
+    rm -f -- "$tmp"
+    return 1
+  fi
+  install -o root -g root -m 0755 "$tmp" "$bin" || { rm -f -- "$tmp"; return 1; }
+  rm -f -- "$tmp"
+  [ -e "$log" ] || install -o root -g root -m 0640 /dev/null "$log" || return 1
+  # Atomic: a dot-named temp file in /etc/cron.d (cron ignores it), then renamed into place.
+  crontmp="$(mktemp /etc/cron.d/.flowly-backup.XXXXXX)" || return 1
+  if ! { echo "23 2 * * * root DB_NAME=${DB_NAME} MEDIA_DIR=${MEDIA_DIR} $bin >> $log 2>&1" > "$crontmp" &&
+      chmod 644 "$crontmp" && mv -f -- "$crontmp" /etc/cron.d/flowly-backup; }; then
+    rm -f -- "$crontmp"
+    return 1
+  fi
+  sum="$(sha256sum "$bin" | cut -d' ' -f1)" || return 1
+  echo "backup copy installed: $bin from commit $commit, sha256 $sum"
+}
+if ! install_backup_copy; then
+  echo "WARNING: no nightly backup cron was written (see the message above)." >&2
+fi
 
 log "Health check"
 for i in $(seq 1 15); do
