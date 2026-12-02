@@ -47,7 +47,8 @@ class AdminTokenAuthentication(BaseAuthentication):
 
 class TeamJWTAuthentication(CookieJWTAuthentication):
     """JWT auth for the team routes: the staff cookie (with the CSRF header), or a bearer JWT. A bearer that is
-    neither a JWT nor the admin token is a clean 401."""
+    neither a JWT nor the admin token is a clean 401. The `tokens_valid_after` cut-off (SR-01/SR-02) is checked by
+    the parent class on both paths; test_reset_ends_sessions.py proves it on a team route."""
 
 
 TEAM_AUTHENTICATION = [AdminTokenAuthentication, TeamJWTAuthentication]

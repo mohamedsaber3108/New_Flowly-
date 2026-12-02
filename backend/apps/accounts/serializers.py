@@ -22,6 +22,11 @@ class MfaAwareRefreshSerializer(TokenRefreshSerializer):
 
         token = RefreshToken(attrs["refresh"])  # an invalid or blacklisted token raises TokenError as usual
         user = User.objects.filter(pk=token.get("user_id")).first()
+        # SR-01/SR-02: a refresh token issued before the user's cut-off is refused even if it was not blacklisted yet
+        # (for example one made in the moment between the blacklist query and the cut-off).
+        cutoff = getattr(user, "tokens_valid_after", None)
+        if cutoff is not None and token.get("iat", 0) < cutoff.timestamp():
+            raise TokenError("Your session ended. Sign in again.")
         if user is not None and session_cookie.is_staff_session(user):
             # FL-22b: the idle (30 minutes) and absolute (8 hours) limits; a team token with no session claims
             # (issued before they existed) is refused too. Customers are never checked.
