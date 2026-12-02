@@ -52,18 +52,36 @@ else
 fi
 chmod -R a+rX "$BACKEND_DIR/staticfiles"
 
-# SR-04: the nightly backup runs a root-owned copy, never the file in the app tree. Reinstall it from the commit we
-# just checked out (same as deploy.sh), so the cron never points at an old copy or at the app tree after a rollback.
-# A commit from before this change has no reason to differ: backup.sh is the same script.
-echo "==> reinstall the root-owned backup copy and its cron file"
-BACKUP_BIN=/usr/local/sbin/flowly-backup
-install -o root -g root -m 0755 "$APP_DIR/deploy/backup.sh" "$BACKUP_BIN"
-echo "23 2 * * * root MEDIA_DIR=${MEDIA_DIR:-/var/www/flowly-media} $BACKUP_BIN >> /var/log/flowly/backup.log 2>&1" > /etc/cron.d/flowly-backup
-chmod 644 /etc/cron.d/flowly-backup
-
 echo "==> systemctl restart gunicorn"
 systemctl restart gunicorn
 nginx -t && systemctl reload nginx
+
+# SR-04: the nightly backup runs a root-owned copy, never the file in the app tree. Reinstall it from the git object
+# of the commit we just checked out (same block as deploy.sh), so the cron never points at an old copy or at the app
+# tree after a rollback. This runs AFTER the restart, and a failure here is only a warning: a rollback always
+# restarts the app first.
+install_backup_copy() {
+  local bin=/usr/local/sbin/flowly-backup log=/var/log/flowly-backup.log tmp commit sum
+  [ -d "$APP_DIR/.git" ] || { echo "no git repository in ${APP_DIR}: the copy is only ever taken from a commit" >&2; return 1; }
+  commit="$(as_app git -C "$APP_DIR" rev-parse --short HEAD)" || return 1
+  tmp="$(mktemp)" || return 1
+  if ! as_app git -C "$APP_DIR" show "HEAD:deploy/backup.sh" > "$tmp" || [ ! -s "$tmp" ]; then
+    rm -f -- "$tmp"
+    return 1
+  fi
+  install -o root -g root -m 0755 "$tmp" "$bin" || { rm -f -- "$tmp"; return 1; }
+  rm -f -- "$tmp"
+  [ -e "$log" ] || install -o root -g root -m 0640 /dev/null "$log" || return 1
+  echo "23 2 * * * root DB_NAME=${DB_NAME:-flowly} MEDIA_DIR=${MEDIA_DIR:-/var/www/flowly-media} $bin >> $log 2>&1" \
+    > /etc/cron.d/flowly-backup || return 1
+  chmod 644 /etc/cron.d/flowly-backup || return 1
+  sum="$(sha256sum "$bin" | cut -d' ' -f1)" || return 1
+  echo "backup copy installed: $bin from commit $commit, sha256 $sum"
+}
+echo "==> reinstall the root-owned backup copy and its cron file"
+if ! install_backup_copy; then
+  echo "WARNING: the root-owned backup copy and its cron file were NOT refreshed; the cron keeps its previous line." >&2
+fi
 
 for i in $(seq 1 20); do
   if curl -fsS -H "X-Forwarded-Proto: https" http://127.0.0.1:8000/health/ >/dev/null 2>&1; then

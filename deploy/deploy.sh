@@ -8,7 +8,8 @@
 # Records the previous commit in .deploy/previous so rollback.sh can restore it.
 #
 # Root and the app user (SR-04): git, pip, migrate and collectstatic run as the app user. The nightly backup runs a
-# root-owned copy (/usr/local/sbin/flowly-backup) made by this script, never deploy/backup.sh from the app tree.
+# root-owned copy (/usr/local/sbin/flowly-backup), taken from the deployed commit's git object (not the working tree),
+# and logs to the root-owned /var/log/flowly-backup.log; never deploy/backup.sh from the app tree.
 # Still open: build-frontend.sh and publish-frontend.sh check that they run as root and are run from the app tree
 # (they install Node, enable Corepack and swap the root-owned web folder); see SECURITY_REVIEW.md SR-04.
 # =============================================================================
@@ -66,13 +67,31 @@ chmod -R a+rX "$BACKEND_DIR/staticfiles"
 echo "==> ensure nightly backup cron"
 chmod +x "$APP_DIR"/deploy/*.sh
 # SR-04: the nightly job must not run a file the app user can change. backup.sh needs root (it reads the database
-# as the postgres user and writes /var/backups/flowly), so this deploy, run by a person, copies it into a root-owned
-# place and the cron runs that copy. Both the copy and the cron file are written again on every deploy (and by
-# rollback.sh), so a change to deploy/backup.sh takes effect at the next deploy or rollback.
-BACKUP_BIN=/usr/local/sbin/flowly-backup
-install -o root -g root -m 0755 "$APP_DIR/deploy/backup.sh" "$BACKUP_BIN"
-echo "23 2 * * * root MEDIA_DIR=${MEDIA_DIR:-/var/www/flowly-media} $BACKUP_BIN >> /var/log/flowly/backup.log 2>&1" > /etc/cron.d/flowly-backup
-chmod 644 /etc/cron.d/flowly-backup
+# as the postgres user and writes /var/backups/flowly), so the cron runs a root-owned copy. The copy is taken from
+# the git object of the commit being deployed (git show HEAD:deploy/backup.sh), not from the working tree, so an
+# edited file on disk is never copied; its sha256 is printed here. The backup log is a root-owned file in /var/log
+# (the app-owned /var/log/flowly is not used for it). The same block is in rollback.sh and ec2-setup.sh.
+install_backup_copy() {
+  local bin=/usr/local/sbin/flowly-backup log=/var/log/flowly-backup.log tmp commit sum
+  [ -d "$APP_DIR/.git" ] || { echo "no git repository in ${APP_DIR}: the copy is only ever taken from a commit" >&2; return 1; }
+  commit="$(as_app git -C "$APP_DIR" rev-parse --short HEAD)" || return 1
+  tmp="$(mktemp)" || return 1
+  if ! as_app git -C "$APP_DIR" show "HEAD:deploy/backup.sh" > "$tmp" || [ ! -s "$tmp" ]; then
+    rm -f -- "$tmp"
+    return 1
+  fi
+  install -o root -g root -m 0755 "$tmp" "$bin" || { rm -f -- "$tmp"; return 1; }
+  rm -f -- "$tmp"
+  [ -e "$log" ] || install -o root -g root -m 0640 /dev/null "$log" || return 1
+  echo "23 2 * * * root DB_NAME=${DB_NAME:-flowly} MEDIA_DIR=${MEDIA_DIR:-/var/www/flowly-media} $bin >> $log 2>&1" \
+    > /etc/cron.d/flowly-backup || return 1
+  chmod 644 /etc/cron.d/flowly-backup || return 1
+  sum="$(sha256sum "$bin" | cut -d' ' -f1)" || return 1
+  echo "backup copy installed: $bin from commit $commit, sha256 $sum"
+}
+if ! install_backup_copy; then
+  echo "WARNING: the root-owned backup copy and its cron file were NOT refreshed; the cron keeps its previous line." >&2
+fi
 
 echo "==> refresh systemd unit, restart gunicorn"
 sed "s#__APP_USER__#${APP_USER}#g; s#__BACKEND_DIR__#${BACKEND_DIR}#g" "$APP_DIR/deploy/gunicorn.service" \
