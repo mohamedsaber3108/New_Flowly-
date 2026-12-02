@@ -99,7 +99,7 @@ jobs:
           node-version: "22"
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
-      - name: Unit tests (node:test through tsx, see frontend/tests/unit/README.md)
+      - name: Unit tests (node:test, type stripping, see frontend/tests/unit/README.md)
         if: ${{ !cancelled() }}
         run: pnpm run test:unit
       - name: Type check
