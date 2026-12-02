@@ -18,9 +18,11 @@ import time
 import uuid
 
 from django.conf import settings
-from django.core.cache import cache
+from django.core.cache import caches
+from django.utils.connection import ConnectionProxy
 from rest_framework import exceptions
 
+cache = ConnectionProxy(caches, "security")  # SR-09: its own cache, so throttle keys cannot cull these marks
 TOUCH_EVERY = 60  # move "last seen" forward at most once a minute
 
 

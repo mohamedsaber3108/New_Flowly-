@@ -8,7 +8,8 @@
   addresses (about 10 addresses with 5 tries each is enough, which is accepted: see the PR). An owner can clear it
   (`clear_email`, the admin action "Clear sign-in lock").
 
-Counters live in the Django cache (the database cache table in production). The Django admin login, the API login
+Counters live in the "security" Django cache (its own database cache table in production, SR-09).
+The Django admin login, the API login
 (/team and the account portal), the enrolment door and Google sign-in all use this module through gate.py.
 
 Every write passes an explicit timeout. DatabaseCache.incr() would store the counter again with the default
@@ -23,12 +24,14 @@ import logging
 import time
 
 from django.conf import settings
-from django.core.cache import cache
+from django.core.cache import caches
+from django.utils.connection import ConnectionProxy
 
 from apps.audit import service as audit
 
 from .events import log_event, mask_email
 
+cache = ConnectionProxy(caches, "security")  # SR-09: its own cache, so throttle keys cannot cull these counters
 LOCK_MESSAGE = "Too many failed sign-in attempts. Try again in 15 minutes."
 
 
