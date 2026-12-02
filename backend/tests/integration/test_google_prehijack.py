@@ -11,11 +11,18 @@ from unittest import mock
 
 import pytest
 from allauth.account.models import EmailAddress
+from django.contrib.auth import get_user
+from django.core.cache import cache
+from django.http import HttpRequest
+from django.test import Client
+from rest_framework.exceptions import AuthenticationFailed
+from rest_framework_simplejwt.token_blacklist.models import BlacklistedToken
 from rest_framework_simplejwt.tokens import AccessToken, RefreshToken
 
+from apps.accounts import session_cookie
 from apps.accounts.models import User
 from apps.audit.models import AuditEntry
-from tests.factories import PASSWORD, UserFactory
+from tests.factories import PASSWORD, StaffFactory, UserFactory
 
 pytestmark = pytest.mark.django_db
 V1 = "/api/v1"
@@ -111,6 +118,65 @@ def test_the_reset_is_audited_without_email_or_token(api, attacker_account):
     assert entry.after == {"revoked": 1, "login_disabled": True, "via": "google_link_unverified"}
     stored = str(entry.after) + entry.reason + entry.target_id
     assert VICTIM not in stored and "tok" not in str(entry.after)
+
+
+def test_the_cut_off_is_stored_on_the_user_row_not_in_the_cache(api, attacker_account):
+    access = old_tokens(attacker_account)[1]
+    assert google_sign_in(api).status_code == 200
+    cache.clear()  # a cleared or culled cache must not bring the old token back
+    attacker_account.refresh_from_db()
+    assert attacker_account.tokens_valid_after is not None
+    assert api.get(f"{V1}/users/me/", HTTP_AUTHORIZATION=f"Bearer {access}").status_code == 401
+
+
+def test_tokens_from_the_google_sign_in_itself_work_right_after_the_cut_off(api, attacker_account):
+    r = google_sign_in(api)
+    assert r.status_code == 200
+    attacker_account.refresh_from_db()
+    cutoff = attacker_account.tokens_valid_after.timestamp()
+    new_access = AccessToken(r.json()["data"]["access"])
+    assert new_access["iat"] >= cutoff  # issued in the same second or later
+    assert api.get(f"{V1}/users/me/", HTTP_AUTHORIZATION=f"Bearer {new_access}").status_code == 200
+
+
+def test_same_second_edge_of_the_cut_off(attacker_account):
+    """The cut-off is whole seconds: a token from that second passes, one from the second before is refused."""
+    session_cookie.revoke_access_before(attacker_account)
+    cutoff = int(attacker_account.tokens_valid_after.timestamp())
+    same, before = AccessToken.for_user(attacker_account), AccessToken.for_user(attacker_account)
+    same["iat"], before["iat"] = cutoff, cutoff - 1
+    session_cookie.ensure_not_revoked(attacker_account, same)  # no error
+    with pytest.raises(AuthenticationFailed):
+        session_cookie.ensure_not_revoked(attacker_account, before)
+
+
+def test_an_old_django_session_of_that_user_is_ended(api, attacker_account):
+    browser = Client()
+    browser.force_login(attacker_account)
+    assert google_sign_in(api).status_code == 200
+    request = HttpRequest()
+    request.session = browser.session
+    # Django ties a session to the password hash; the password was made unusable, so the session no longer counts.
+    assert get_user(request).is_anonymous
+
+
+def test_a_team_account_with_the_same_email_is_not_touched(api):
+    """Team accounts are made by the owner in the admin, not by sign-up, so this path leaves them alone: the
+    password and tokens keep working, no cut-off, no audit entry. Google is linked and the email is marked verified,
+    as before this change (two-step rules for team sign-in are applied by the view, unchanged)."""
+    member = StaffFactory(email=VICTIM, verified=False)
+    access = old_tokens(member)[1]
+
+    r = google_sign_in(api)
+    assert r.status_code == 200 and r.json()["data"]["session"] == "cookie"
+
+    member.refresh_from_db()
+    assert member.has_usable_password() and member.check_password(PASSWORD)
+    assert member.tokens_valid_after is None
+    assert not BlacklistedToken.objects.filter(token__user=member).exists()
+    assert EmailAddress.objects.filter(user=member, verified=True).exists()
+    assert not AuditEntry.objects.filter(action=AuditEntry.Action.TOKENS_REVOKED).exists()
+    session_cookie.ensure_not_revoked(member, AccessToken(access))  # no cut-off: the old access token still passes
 
 
 def test_a_verified_account_is_unchanged(api):

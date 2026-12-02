@@ -166,9 +166,10 @@ def _google_claims(code=None, id_token=None, redirect_uri=None):
 def end_unverified_access(user):
     """SR-01: before Google is linked to an account whose email was never verified, end everything the person who
     made it may hold: the password (made unusable), every outstanding refresh token (blacklisted, like the
-    revoke_staff_tokens command), and every access token issued before now (refused by CookieJWTAuthentication via
-    session_cookie.revoke_access_before). Django admin sessions end too, because a session is bound to the password
-    hash. Fail closed: the audit entry is written in the same transaction, so no entry means nothing changed.
+    revoke_staff_tokens command), and every access token issued before now (the cut-off is stored on the user row by
+    session_cookie.revoke_access_before and checked by CookieJWTAuthentication). Django admin sessions end too,
+    because a session is bound to the password hash.
+    Fail closed: the audit entry is written in the same transaction, so no entry means nothing changed.
     No notice email is sent: there is no account-notice mail template yet (only verify and reset mails exist)."""
     from rest_framework_simplejwt.token_blacklist.models import BlacklistedToken, OutstandingToken
 
