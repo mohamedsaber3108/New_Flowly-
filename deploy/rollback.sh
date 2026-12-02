@@ -52,6 +52,15 @@ else
 fi
 chmod -R a+rX "$BACKEND_DIR/staticfiles"
 
+# SR-04: the nightly backup runs a root-owned copy, never the file in the app tree. Reinstall it from the commit we
+# just checked out (same as deploy.sh), so the cron never points at an old copy or at the app tree after a rollback.
+# A commit from before this change has no reason to differ: backup.sh is the same script.
+echo "==> reinstall the root-owned backup copy and its cron file"
+BACKUP_BIN=/usr/local/sbin/flowly-backup
+install -o root -g root -m 0755 "$APP_DIR/deploy/backup.sh" "$BACKUP_BIN"
+echo "23 2 * * * root MEDIA_DIR=${MEDIA_DIR:-/var/www/flowly-media} $BACKUP_BIN >> /var/log/flowly/backup.log 2>&1" > /etc/cron.d/flowly-backup
+chmod 644 /etc/cron.d/flowly-backup
+
 echo "==> systemctl restart gunicorn"
 systemctl restart gunicorn
 nginx -t && systemctl reload nginx

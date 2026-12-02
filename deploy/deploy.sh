@@ -6,6 +6,11 @@
 #
 # Optional: BRANCH (default main), APP_USER, APP_DIR, FRONTEND_DIR.
 # Records the previous commit in .deploy/previous so rollback.sh can restore it.
+#
+# Root and the app user (SR-04): git, pip, migrate and collectstatic run as the app user. The nightly backup runs a
+# root-owned copy (/usr/local/sbin/flowly-backup) made by this script, never deploy/backup.sh from the app tree.
+# Still open: build-frontend.sh and publish-frontend.sh check that they run as root and are run from the app tree
+# (they install Node, enable Corepack and swap the root-owned web folder); see SECURITY_REVIEW.md SR-04.
 # =============================================================================
 set -euo pipefail
 
@@ -60,7 +65,13 @@ chmod -R a+rX "$BACKEND_DIR/staticfiles"
 
 echo "==> ensure nightly backup cron"
 chmod +x "$APP_DIR"/deploy/*.sh
-echo "23 2 * * * root MEDIA_DIR=${MEDIA_DIR:-/var/www/flowly-media} $APP_DIR/deploy/backup.sh >> /var/log/flowly/backup.log 2>&1" > /etc/cron.d/flowly-backup
+# SR-04: the nightly job must not run a file the app user can change. backup.sh needs root (it reads the database
+# as the postgres user and writes /var/backups/flowly), so this deploy, run by a person, copies it into a root-owned
+# place and the cron runs that copy. Both the copy and the cron file are written again on every deploy (and by
+# rollback.sh), so a change to deploy/backup.sh takes effect at the next deploy or rollback.
+BACKUP_BIN=/usr/local/sbin/flowly-backup
+install -o root -g root -m 0755 "$APP_DIR/deploy/backup.sh" "$BACKUP_BIN"
+echo "23 2 * * * root MEDIA_DIR=${MEDIA_DIR:-/var/www/flowly-media} $BACKUP_BIN >> /var/log/flowly/backup.log 2>&1" > /etc/cron.d/flowly-backup
 chmod 644 /etc/cron.d/flowly-backup
 
 echo "==> refresh systemd unit, restart gunicorn"
