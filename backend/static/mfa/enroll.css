@@ -1,0 +1,13 @@
+/* The two-step setup page (templates/mfa/enroll.html). Moved out of an inline <style> block for the
+   Content-Security-Policy style-src 'self' (SR-06). */
+body { font-family: system-ui, sans-serif; margin: 0; background: #f6f6f4; color: #1b1b1b; }
+main { max-width: 34rem; margin: 2rem auto; padding: 0 1rem; }
+form, .box { background: #fff; border: 1px solid #d8d8d2; border-radius: .5rem; padding: 1rem; margin: 1rem 0; }
+label { display: block; margin: .75rem 0 .25rem; font-weight: 600; }
+input[type=email], input[type=password], input[type=text] { width: 100%; box-sizing: border-box; padding: .6rem; font-size: 1rem; }
+button { margin-top: 1rem; padding: .7rem 1.2rem; font-size: 1rem; }
+code, pre { font-size: 1.05rem; word-break: break-all; white-space: pre-wrap; unicode-bidi: isolate; }
+pre { text-align: left; }
+.err { color: #9b1c1c; font-weight: 600; }
+a { color: #0b4fb3; }
+html[lang="ar"] span[lang="en"], html:not([lang="ar"]) span[lang="ar"] { display: none; }

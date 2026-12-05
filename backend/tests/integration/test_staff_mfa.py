@@ -223,7 +223,9 @@ def test_the_account_portal_page_and_script_carry_the_code_field():
 
 def test_the_enrol_page_follows_the_portal_language_and_keeps_codes_left_to_right():
     page = Client().get("/account/mfa/enroll/").content.decode()
-    assert "localStorage.getItem('flowly-language') === 'ar'" in page  # the same key the portal reads
+    assert 'src="/static/mfa/enroll-boot.js"' in page  # SR-06: the language check moved out of the page
+    boot = (Path(__file__).resolve().parents[2] / "static" / "mfa" / "enroll-boot.js").read_text()
+    assert "localStorage.getItem('flowly-language') === 'ar'" in boot  # the same key the portal reads
     assert 'lang="ar"' in page and 'lang="en"' in page and 'dir="rtl"' not in page  # both texts, dir set by script
     assert 'href="/account/"' in page and "history.back" not in page and "javascript:" not in page
 
