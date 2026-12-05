@@ -18,7 +18,7 @@ from rest_framework_simplejwt.tokens import RefreshToken
 
 from apps.core.utils import send_template_email
 
-from . import session_limits
+from . import session_cookie, session_limits
 
 logger = logging.getLogger(__name__)
 User = get_user_model()
@@ -163,16 +163,54 @@ def _google_claims(code=None, id_token=None, redirect_uri=None):
     return claims
 
 
+def end_unverified_access(user):
+    """SR-01: before Google is linked to an account whose email was never verified, end everything the person who
+    made it may hold: the password (made unusable), every outstanding refresh token (blacklisted, like the
+    revoke_staff_tokens command), and every access token issued before now (the cut-off is stored on the user row by
+    session_cookie.revoke_access_before and checked by CookieJWTAuthentication). Django admin sessions end too,
+    because a session is bound to the password hash.
+    Fail closed: the audit entry is written in the same transaction, so no entry means nothing changed.
+    No notice email is sent: there is no account-notice mail template yet (only verify and reset mails exist)."""
+    from rest_framework_simplejwt.token_blacklist.models import BlacklistedToken, OutstandingToken
+
+    from apps.audit import service as audit
+
+    with transaction.atomic():
+        pending = OutstandingToken.objects.filter(user=user, blacklistedtoken__isnull=True)
+        revoked = len(BlacklistedToken.objects.bulk_create([BlacklistedToken(token=t) for t in pending]))
+        had_login = user.has_usable_password()
+        user.set_unusable_password()
+        user.save(update_fields=["password"])
+        session_cookie.revoke_access_before(user)
+        audit.record(
+            audit.A.TOKENS_REVOKED,
+            target=user,
+            # counts and flags only: never an email, a token or a hash (keys with "pass" or "token" are redacted
+            # by the audit log anyway, so these names avoid those words)
+            after={"revoked": revoked, "login_disabled": had_login, "via": "google_link_unverified"},
+            reason="Google sign-in proved the email of an unverified account: earlier sign-ins ended (SR-01)",
+            sensitive=True,
+        )
+    logger.info("Google link ended earlier sign-ins of unverified user %s (%s revoked)", user.pk, revoked)
+
+
 @transaction.atomic
 def google_sign_in(code=None, id_token=None, redirect_uri=None):
     claims = _google_claims(code=code, id_token=id_token, redirect_uri=redirect_uri)
     email = claims["email"].lower()
     uid = claims["sub"]
     social = SocialAccount.objects.filter(provider="google", uid=uid).select_related("user").first()
+    takeover_guard = False
     if social:
         user = social.user
     else:
         user = User.objects.filter(email__iexact=email).first()
+        # SR-01: an existing account whose email was never verified may have been made by someone else with this
+        # address. Google has just proven who owns the address, so whatever that someone set up must stop working.
+        # Team accounts are made by the owner in the admin (no self-service sign-up), so they keep today's behaviour.
+        takeover_guard = bool(
+            user is not None and not is_email_verified(user) and not session_cookie.is_staff_session(user)
+        )
         if user is None:
             user = User.objects.create_user(
                 email=email,
@@ -186,6 +224,8 @@ def google_sign_in(code=None, id_token=None, redirect_uri=None):
         SocialAccount.objects.create(user=user, provider="google", uid=uid, extra_data=claims)
     if user.is_deleted or not user.is_active:
         raise GoogleAuthError("This account is disabled.")
+    if takeover_guard:
+        end_unverified_access(user)
     address, _ = EmailAddress.objects.get_or_create(
         user=user, email=user.email, defaults={"primary": True, "verified": True}
     )
