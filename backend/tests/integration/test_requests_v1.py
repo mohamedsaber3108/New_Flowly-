@@ -298,6 +298,7 @@ def test_database_error_returns_503_envelope(api):
 
 
 def test_openapi_schema_and_swagger_ui(api):
+    api.force_authenticate(user=StaffFactory())  # SR-10: the docs answer only to team users
     schema = api.get("/api/schema/", HTTP_ACCEPT="application/json")
     assert schema.status_code == 200
     paths = schema.json()["paths"]

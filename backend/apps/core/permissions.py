@@ -1,3 +1,5 @@
+from django.conf import settings
+from django.http import Http404
 from rest_framework.permissions import SAFE_METHODS, BasePermission
 
 TEAM_ROLES = ("owner", "staff")
@@ -71,6 +73,17 @@ class StaffReadPermission(BasePermission):
         if not allowed:
             _audit_denied(request, view)
         return allowed
+
+
+class TeamDocsPermission(BasePermission):
+    """SR-10: the API schema and docs pages (SPECTACULAR_SETTINGS SERVE_PERMISSIONS) are for signed-in team users
+    only, with the same role rule as the staff API reads. Everyone else gets 404, not 401/403, so the routes are not
+    confirmed. Open to everyone while DEBUG is on, for local work."""
+
+    def has_permission(self, request, view):
+        if settings.DEBUG or has_role(request.user, READ_ROLES):
+            return True
+        raise Http404
 
 
 class IsTeamReadOrWrite(BasePermission):
