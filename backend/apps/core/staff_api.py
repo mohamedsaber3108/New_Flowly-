@@ -25,6 +25,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from apps.audit.models import AuditEntry
+from apps.core import flags
 from apps.core.permissions import READ_ROLES, StaffReadPermission
 from apps.core.stale import CLOSED_STATUSES, STALE_DAYS, STALE_DEFINITION, stale_leads
 from apps.core.utils import mail_mode
@@ -457,3 +458,26 @@ class EnginesView(StaffReadView, APIView):
                 {"error": True, "generated_at": now, "engines": None, "message": "Status could not be loaded."}
             )
         return Response({"error": False, "generated_at": now, "engines": engines})
+
+
+# --- Feature flags (FLW-ADM-13) ----------------------------------------------------------------------------------
+
+
+class FlagsView(StaffReadView, APIView):
+    """Every allowlisted flag (apps/core/flags.py) with its value, default and where it is changed. Owner only."""
+
+    required_permission = "flags:read"
+
+    @extend_schema(
+        tags=["staff"], summary="Feature flags: on/off switches and limits (read only)", responses=OpenApiTypes.OBJECT
+    )
+    def get(self, request):
+        return Response(
+            _wrap(
+                flags=_section(
+                    lambda: {"items": flags.current_flags()},
+                    definition="Only booleans and small numbers. Secrets, keys, addresses and URLs are never listed.",
+                    as_of=timezone.now().isoformat(),
+                )
+            )
+        )

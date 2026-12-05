@@ -51,6 +51,8 @@ ROUTES = [
     ("staff-team-get", "get", "/api/v1/admin/team/", "staff_read", None),
     ("staff-audit-get", "get", "/api/v1/admin/audit/", "staff_owner_read", None),
     ("staff-security-get", "get", "/api/v1/admin/security/", "staff_owner_read", None),
+    ("staff-flags-get", "get", "/api/v1/admin/flags/", "staff_owner_read", None),  # FLW-ADM-13
+    ("staff-flags-post", "post", "/api/v1/admin/flags/", "staff_owner_write", {"DEBUG": True}),
     ("staff-settings-get", "get", "/api/v1/admin/settings/", "staff_read", None),
     ("staff-engines-get", "get", "/api/v1/admin/engines/", "staff_read", None),
     ("staff-leads-post", "post", "/api/v1/admin/leads/", "staff_write", {"status": "confirmed"}),
@@ -145,11 +147,12 @@ def test_matrix(route, caller, ref, settings):
         "/api/v1/admin/security/",
         "/api/v1/admin/settings/",
         "/api/v1/admin/engines/",
+        "/api/v1/admin/flags/",
     ],
 )
 def test_allowed_team_reads_return_200(url, settings):
     settings.ALLOW_SHARED_ADMIN_TOKEN = True
-    owner_only = url.endswith(("/audit/", "/security/"))
+    owner_only = url.endswith(("/audit/", "/security/", "/flags/"))
     staff_api = url.startswith("/api/v1/admin/") and not url.endswith(("/requests/", "/stats/"))
     for caller in ("viewer", "staff", "owner", "admin_token"):
         want = 200

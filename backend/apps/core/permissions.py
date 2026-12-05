@@ -44,9 +44,11 @@ STAFF_READ_PERMISSIONS = frozenset(
         "settings:read",
         "engines:read",
         "leads:export",  # FLW-ADM-09: server CSV export with a reason and an audit entry. Owner only.
+        "flags:read",
     }
 )
-_SHARED_READS = STAFF_READ_PERMISSIONS - {"audit:read", "security:read", "leads:export"}
+# Feature flags (FLW-ADM-13) are owner only too: they show how sign-in and the assistant are hardened.
+_SHARED_READS = STAFF_READ_PERMISSIONS - {"audit:read", "security:read", "leads:export", "flags:read"}
 ROLE_PERMISSIONS = {"owner": STAFF_READ_PERMISSIONS, "staff": _SHARED_READS, "viewer": _SHARED_READS}
 
 
