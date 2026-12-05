@@ -101,7 +101,22 @@ def restart_state():
     EventBus.clear()
     _handlers.update(handlers)
     setup._initialized = flag
-    importlib.reload(engine_signals)  # same dispatch_uid: the receivers stay connected once
+    reconnect_receivers()
+
+
+def reconnect_receivers():
+    """Put the signal receivers back for good after a test reloaded or disconnected them.
+
+    A reload of apps.engines.signals keeps the OLD receiver entry (same dispatch_uid, Django does not replace it), and
+    Django holds receivers by weak reference. Once Python frees the old function the receiver is dead, and the
+    notifications check fails in whichever test runs next (order and garbage-collector dependent). So the receivers are
+    disconnected by uid and connected again to the functions the module holds now (alive as long as the module)."""
+    for signal, uid, func in (
+        (request_created, engine_signals.UID_CREATED, engine_signals.publish_request_created),
+        (request_status_changed, engine_signals.UID_STATUS_CHANGED, engine_signals.publish_request_status_changed),
+    ):
+        signal.disconnect(dispatch_uid=uid)
+        signal.connect(func, dispatch_uid=uid)
 
 
 def test_starting_the_engines_twice_for_real_gives_one_handler_one_receiver_and_one_mail(
@@ -152,7 +167,7 @@ def test_a_disconnected_signal_receiver_shows_notifications_as_error_on_the_rout
     try:
         assert engines_route()["notifications"]["health"]["last_error"] == "RuntimeError"
     finally:
-        importlib.reload(engine_signals)  # connects it again
+        reconnect_receivers()  # connects it again, to a function that stays alive
     assert engines_route()["notifications"]["health"]["last_error"] is None
 
 
@@ -240,3 +255,35 @@ def test_the_engines_route_lists_five_engines_with_notifications_and_permissions
     assert rows["permissions"]["subscribed_events"] == []
     assert all(r["health"]["last_error"] is None and r["health"]["last_ok_at"] for r in rows.values())
     assert f"viewer {len(ROLE_PERMISSIONS['viewer'])}" in rows["permissions"]["description"]
+
+
+def test_receivers_and_handlers_are_still_in_place_after_the_restart_tests():
+    """Earlier tests reload apps.engines.signals. A reload must not leave a receiver that python can drop later (a
+    weak reference to the replaced function), or the notifications check fails in whatever test runs next."""
+    import gc
+
+    gc.collect()
+    request_created._live_receivers(None)  # makes Django sweep dead (garbage-collected) receivers now
+    request_status_changed._live_receivers(None)
+    assert engine_signals.receivers_connected()
+    assert all(r["health"]["last_error"] is None for r in engines_route().values())
+
+
+def test_a_reload_then_garbage_collection_is_repaired_by_the_fixture(restart_state):
+    """The exact failure seen in CI: after a reload and a garbage collection, the old receiver is dead."""
+    import gc
+
+    importlib.reload(engine_signals)
+    gc.collect()
+    request_created._live_receivers(None)
+    assert not engine_signals.receivers_connected()  # the bug the fixture repairs (the engine check is not weakened)
+
+
+def test_after_the_repair_the_receivers_survive_garbage_collection():
+    import gc
+
+    gc.collect()
+    request_created._live_receivers(None)
+    request_status_changed._live_receivers(None)
+    assert engine_signals.receivers_connected()
+    assert engines_route()["notifications"]["health"]["last_error"] is None
