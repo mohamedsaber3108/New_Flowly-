@@ -126,9 +126,12 @@ def bulk_scope(request, queryset):
 
 
 def _selection_digest(queryset):
-    """SHA-256 of the sorted ids of the rows: binds the confirm to exactly the rows that were previewed."""
-    ids = sorted(str(pk) for pk in queryset.values_list("pk", flat=True))
-    return hashlib.sha256("\n".join(ids).encode()).hexdigest(), len(ids)
+    """SHA-256 of the sorted ids, statuses and update times of the rows: binds the confirm to exactly the rows (in
+    exactly the state) that were previewed, so a second submit of the same token, after the first changed them, no
+    longer matches."""
+    values = queryset.values_list("pk", "status", "updated_at")
+    rows = sorted(f"{pk}|{status}|{updated}" for pk, status, updated in values)
+    return hashlib.sha256("\n".join(rows).encode()).hexdigest(), len(rows)
 
 
 def _token_payload(request, action_name, queryset):
@@ -138,7 +141,8 @@ def _token_payload(request, action_name, queryset):
         "user": request.user.pk,
         "action": action_name,
         "across": across,
-        "filters": request.GET.urlencode() if across else "",
+        # a hash, so a typed search (name or email) is not readable in the page
+        "filters": hashlib.sha256(request.GET.urlencode().encode()).hexdigest() if across else "",
         "ids": digest,
         "count": count,
     }
@@ -168,24 +172,31 @@ def confirm_bulk(modeladmin, request, queryset, *, action_name, title, apply):
     filter string. `apply(queryset)` runs only when that token matches what is selected now; otherwise the preview is
     shown again and nothing changes. Cancel is a plain link back to the list. One audit entry per confirmed action,
     with the number of rows really changed."""
-    if TOKEN_FIELD in request.POST and token_matches(request, action_name, queryset):
-        scope = bulk_scope(request, queryset)
-        # Apply and audit together: the audit entry holds the number of rows really changed (or exported). If the
-        # audit write fails, the transaction rolls back the changes and no CSV leaves. Shortcut: a status email that
-        # the notifications engine already sent during the run is not taken back; upgrade to on_commit mail later.
-        with transaction.atomic():
-            response, changed = apply(queryset)
-            audit.record(
-                audit.A.EXPORT_REQUESTS if action_name == "export_csv" else audit.A.REQUEST_STATUS,
-                actor=request.user,
-                target_type="request",
-                target_id="bulk",
-                after={"bulk_action": action_name, "count": changed, "scope": scope},
-                reason=f"Bulk action from Django admin: {action_name}",
-                sensitive=True,
-            )
-        return response
     stale = TOKEN_FIELD in request.POST  # a confirm that does not match what is selected now: preview again
+    if stale:
+        scope = bulk_scope(request, queryset)
+        # Lock, check and apply in one transaction: the rows are locked (select_for_update on the id list), the token
+        # is checked against the locked rows, and apply runs on that same locked set. A double submit waits for the
+        # first to finish, then sees the changed rows, fails the check and gets the preview again.
+        # The audit entry holds the number of rows really changed (or exported). If the audit write fails, the
+        # transaction rolls back the changes and no CSV leaves. Shortcut: a status email that the notifications
+        # engine already sent during the run is not taken back; upgrade to on_commit mail later.
+        with transaction.atomic():
+            ids = list(queryset.values_list("pk", flat=True))
+            locked = modeladmin.model.objects.select_for_update().filter(pk__in=ids)
+            list(locked.values_list("pk", flat=True).order_by("pk"))  # take the row locks now
+            if token_matches(request, action_name, locked):
+                response, changed = apply(locked)
+                audit.record(
+                    audit.A.EXPORT_REQUESTS if action_name == "export_csv" else audit.A.REQUEST_STATUS,
+                    actor=request.user,
+                    target_type="request",
+                    target_id="bulk",
+                    after={"bulk_action": action_name, "count": changed, "scope": scope},
+                    reason=f"Bulk action from Django admin: {action_name}",
+                    sensitive=True,
+                )
+                return response
     count = queryset.count()
     across = request.POST.get("select_across") == "1"
     preview = (

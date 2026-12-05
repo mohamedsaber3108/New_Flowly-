@@ -203,6 +203,30 @@ def test_a_replayed_token_with_a_changed_id_set_is_refused():
     assert snapshot() == before
 
 
+def test_a_double_submit_of_the_same_confirm_applies_once():
+    leads = [RequestFactory() for _ in range(2)]
+    client = client_for(root())
+    token, ids = form_of(preview(client, LIST, "mark_declined", [r.pk for r in leads]))
+    first = post_confirm(client, "mark_declined", token, ids)
+    assert first.status_code == 302
+    after_first = snapshot()
+    second = post_confirm(client, "mark_declined", token, ids)  # same token, same ids, sent again
+    assert second.status_code == 200 and b'id="flowly-bulk-stale"' in second.content
+    assert snapshot() == after_first
+    assert bulk_entries().count() == 1
+    assert RequestEvent.objects.filter(status="declined").count() == 2
+
+
+def test_confirm_locks_the_rows_and_applies_to_the_locked_set():
+    lead = RequestFactory()
+    client = client_for(root())
+    token, ids = form_of(preview(client, LIST, "mark_declined", [lead.pk]))
+    with mock.patch("django.db.models.query.QuerySet.select_for_update", autospec=True) as lock:
+        lock.side_effect = lambda qs, *a, **k: qs
+        assert post_confirm(client, "mark_declined", token, ids).status_code == 302
+    assert lock.called
+
+
 def test_a_token_for_another_action_is_refused():
     lead = RequestFactory()
     client = client_for(root())
