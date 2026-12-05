@@ -41,7 +41,8 @@ export default function AdminApp({path}:{path:string}){
  const [theme,setTheme]=useState<'light'|'dark'>('light');
  const [collapsed,setCollapsed]=useState(false),[sheet,setSheet]=useState(false),[palette,setPalette]=useState(false),[menu,setMenu]=useState(false);
  const t=(en:string,ar:string)=>lang?ar:en;
- const num=(n:number)=>new Intl.NumberFormat(lang?'ar-EG':'en').format(n);
+ // A value that is not a real number (NaN, null, a string from a broken answer) shows a dash, never "NaN" and never 0.
+ const num=(n:number)=>typeof n==='number'&&Number.isFinite(n)?new Intl.NumberFormat(lang?'ar-EG':'en').format(n):'—';
  const session=useStaffSession(lang);
  const {loc,navigate}=useRoute(path);
  useEffect(()=>{try{setLang(localStorage.getItem('flowly-language')==='ar'?1:0);setCollapsed(localStorage.getItem('flowly-admin-sidebar')==='collapsed');}catch{/* private mode */}},[]);

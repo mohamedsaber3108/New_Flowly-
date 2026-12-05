@@ -15,6 +15,7 @@ from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.db.models import Count, Exists, OuterRef
 from django.http import Http404
+from django.urls import reverse
 from django.utils import timezone
 from django_filters import rest_framework as filters
 from drf_spectacular.types import OpenApiTypes
@@ -398,6 +399,10 @@ class SecurityOverviewView(StaffReadView, APIView):
 # --- Settings and engines ----------------------------------------------------------------------------------------
 
 
+def _is_owner(user) -> bool:
+    return bool(getattr(user, "is_superuser", False) or getattr(user, "role", None) == "owner")
+
+
 class SettingsView(StaffReadView, APIView):
     required_permission = "settings:read"
 
@@ -424,6 +429,9 @@ class SettingsView(StaffReadView, APIView):
                 "mail": mail_mode(),
                 "updated_at": row.updated_at if row else None,
                 "updated_by": row.updated_by.email if row and row.updated_by else None,
+                # Where the owner changes these (the Django admin lives at the secret ADMIN_URL, so the path comes
+                # from the server, never from the frontend). Other roles get null: the path stays private.
+                "admin_link": reverse("admin:leads_sitesettings_changelist") if _is_owner(request.user) else None,
             }
 
         return Response(
