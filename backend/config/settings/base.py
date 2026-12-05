@@ -46,13 +46,16 @@ INSTALLED_APPS = [
     "apps.leads",
     "apps.security",
     "apps.audit",
+    "apps.engines",
 ]
 
 MIDDLEWARE = [
     "django.middleware.security.SecurityMiddleware",
+    "apps.core.middleware.StaffApiNoStoreMiddleware",
     "whitenoise.middleware.WhiteNoiseMiddleware",
     "corsheaders.middleware.CorsMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
+    "apps.core.admin_locale.AdminLocaleMiddleware",
     "django.middleware.common.CommonMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
     "django.contrib.auth.middleware.AuthenticationMiddleware",
@@ -288,7 +291,8 @@ BEDROCK_MODEL_ID = config("BEDROCK_MODEL_ID", default="")
 AWS_REGION = config("AWS_REGION", default="us-east-1")
 
 # --- i18n -------------------------------------------------------------------
-LANGUAGE_CODE = "en-us"
+LANGUAGE_CODE = "en-us"  # default taken: English unless the admin visitor asks for Arabic (cookie or browser)
+LANGUAGES = [("en", "English"), ("ar", "العربية")]
 TIME_ZONE = "Africa/Cairo"
 USE_I18N = True
 USE_TZ = True
