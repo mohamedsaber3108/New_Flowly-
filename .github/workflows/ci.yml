@@ -157,7 +157,4 @@ jobs:
         working-directory: frontend
         # No ignore: the zod advisory (GHSA-mrhx-c7xc-m3w5) is fixed by zod 4.6.6. Add a documented ignore only for a
         # new advisory that has no fix yet.
-        # Scoped exception for this one advisory: GHSA-ghv9-86vm-4v8m (cross-spawn >=7.0.0 <7.1.0). cross-spawn is
-        # reached only through eslint (dev tool, not shipped). The patched 7.1.0 is blocked by minimumReleaseAge until
-        # 2026-12-05 18:49 UTC. After that: remove this ignore and add the override cross-spawn@^7.0.0: 7.1.0.
-        run: pnpm audit --audit-level high --ignore GHSA-ghv9-86vm-4v8m
+        run: pnpm audit --audit-level high
