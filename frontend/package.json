@@ -13,7 +13,8 @@
     "lint": "eslint . --ignore-pattern dist --ignore-pattern .next",
     "db:generate": "drizzle-kit generate --config legacy/drizzle.config.ts",
     "test:routes": "node ../e2e/routes.mjs",
-    "test:routes:smoke": "NO_AXE=1 node ../e2e/routes.mjs"
+    "test:routes:smoke": "NO_AXE=1 node ../e2e/routes.mjs",
+    "test:search": "node --test tests/search.test.mjs"
   },
   "dependencies": {
     "@base-ui/react": "^1.7.0",
