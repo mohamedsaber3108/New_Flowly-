@@ -696,7 +696,9 @@ def clock():
 def use_cache(settings, backend):
     if backend == "db":  # the production cache: counters must not lose their 15 minutes here
         settings.CACHES = {
-            "default": {"BACKEND": "django.core.cache.backends.db.DatabaseCache", "LOCATION": "flowly_test_cache"}
+            "default": {"BACKEND": "django.core.cache.backends.db.DatabaseCache", "LOCATION": "flowly_test_cache"},
+            # SR-09: lockout counters live in their own alias, as in production.
+            "security": {"BACKEND": "django.core.cache.backends.db.DatabaseCache", "LOCATION": "flowly_test_security"},
         }
         call_command("createcachetable", verbosity=0)
         from django.core.cache import caches
