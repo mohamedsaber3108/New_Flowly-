@@ -278,6 +278,9 @@ BOOKING_REMINDER_TO_HOURS = config("BOOKING_REMINDER_TO_HOURS", default=28, cast
 # Short notice: an appointment booked less than this many hours before it starts gets no reminder (its booking
 # receipt went out shortly before). Default taken: 36 hours; the owner may change it.
 BOOKING_REMINDER_MIN_LEAD_HOURS = config("BOOKING_REMINDER_MIN_LEAD_HOURS", default=36, cast=int)
+# Health panel (FLW-ADM-11). Both are read from the environment (deploy.sh writes the first into backend/.env).
+FLOWLY_GIT_SHA = config("FLOWLY_GIT_SHA", default="")  # deployed commit; empty = read .git/HEAD, else "unknown"
+FLOWLY_BACKUP_STAMP = config("FLOWLY_BACKUP_STAMP", default="")  # a file whose modified time is the last backup
 # The shared ADMIN_TOKEN is ignored (401) unless this is True. Default off: team members sign in with a named account.
 ALLOW_SHARED_ADMIN_TOKEN = config("ALLOW_SHARED_ADMIN_TOKEN", default=False, cast=bool)
 
