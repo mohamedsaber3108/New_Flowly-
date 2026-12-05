@@ -29,6 +29,13 @@ logger = logging.getLogger(__name__)
 
 class Command(BaseCommand):
     help = "Blacklist outstanding refresh tokens of team accounts (run once after the cookie sign-in deploy)."
+    # revoke_customer_tokens reuses this command for the other group (FLW-SEC-01)
+    name = "revoke_staff_tokens"
+    group = "team"
+    accounts_label = "team accounts"
+
+    def accounts(self):
+        return get_user_model().objects.filter(Q(is_superuser=True) | Q(is_staff=True) | Q(role__in=STAFF_ROLES))
 
     def add_arguments(self, parser):
         parser.add_argument(
@@ -45,30 +52,30 @@ class Command(BaseCommand):
                 raise CommandError("--before must be an ISO date and time, for example 2026-12-01T09:00:00+02:00.")
             if timezone.is_naive(cutoff):
                 cutoff = timezone.make_aware(cutoff)
-        team = get_user_model().objects.filter(Q(is_superuser=True) | Q(is_staff=True) | Q(role__in=STAFF_ROLES))
-        pending = OutstandingToken.objects.filter(user__in=team, created_at__lt=cutoff).filter(
+        group = self.accounts()
+        pending = OutstandingToken.objects.filter(user__in=group, created_at__lt=cutoff).filter(
             blacklistedtoken__isnull=True
         )
-        accounts = team.count()
+        accounts = group.count()
         with transaction.atomic():  # no audit entry, no revocation
             revoked = len(BlacklistedToken.objects.bulk_create([BlacklistedToken(token=t) for t in pending]))
             audit.record(
                 audit.A.TOKENS_REVOKED,
                 target_type="tokens",
-                target_id="team",
+                target_id=self.group,
                 # counts, the cut-off time and who ran it: never a token (the audit log also redacts any key
                 # that looks like one, so the count is called "revoked", not "tokens")
                 after={
-                    "team_accounts": accounts,
+                    f"{self.group}_accounts": accounts,
                     "revoked": revoked,
                     "created_before": cutoff.isoformat(),
                     "os_user": getpass.getuser(),
                     "sudo_user": os.environ.get("SUDO_USER", ""),
                     "host": socket.gethostname(),
                 },
-                reason="Management command revoke_staff_tokens",
+                reason=f"Management command {self.name}",
                 sensitive=True,
             )
-        message = f"revoke_staff_tokens: team accounts {accounts}, refresh tokens revoked {revoked}"
+        message = f"{self.name}: {self.accounts_label} {accounts}, refresh tokens revoked {revoked}"
         logger.info(message)
         self.stdout.write(message)

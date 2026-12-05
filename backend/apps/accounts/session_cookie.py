@@ -1,12 +1,16 @@
-"""Staff sign-in as cookies instead of tokens a page script can read (FL-22).
+"""Browser sign-in as cookies instead of tokens a page script can read (FL-22 staff, FLW-SEC-01 customers).
 
-Owner, staff and viewer accounts get their access and refresh tokens in httpOnly, Secure, SameSite=Strict cookies and
-the JSON body carries no token. Customers are unchanged (tokens in the body, bearer header).
+Owner, staff and viewer accounts get their access and refresh tokens in httpOnly, Secure, SameSite=Strict cookies.
+Customers (FLW-SEC-01, matrix SEC-11) get their own pair in httpOnly, Secure, SameSite=Lax cookies with other names.
+In both cases the JSON body of a sign-in or refresh carries no token.
 
-* The access cookie is sent on `/api/`, the refresh cookie only on `/api/v1/auth/` (refresh and logout).
+* Staff: the access cookie is sent on `/api/`, the refresh cookie only on `/api/v1/auth/` (refresh and logout).
+* Customers: the access cookie is sent on `/api/v1/` only, the refresh cookie only on `/api/v1/auth/`.
 * A request that is signed in by cookie and changes data (anything but GET, HEAD, OPTIONS) must carry the Django
   CSRF token in the `X-CSRFToken` header, matching the `csrftoken` cookie (double submit). Without it: 403.
 * A staff bearer header is refused unless `ALLOW_STAFF_BEARER=True` (off by default): staff use the cookie.
+  A customer bearer header still works for token clients (old tokens until they expire); the portal sends none.
+* A team account's token in a customer cookie is refused: team sessions keep their own limits and cookie.
 """
 
 from django.conf import settings
@@ -21,6 +25,10 @@ ACCESS_COOKIE = "flowly_staff_access"
 REFRESH_COOKIE = "flowly_staff_refresh"
 ACCESS_PATH = "/api/"
 REFRESH_PATH = "/api/v1/auth/"
+CUSTOMER_ACCESS_COOKIE = "flowly_customer_access"
+CUSTOMER_REFRESH_COOKIE = "flowly_customer_refresh"
+CUSTOMER_ACCESS_PATH = "/api/v1/"
+CUSTOMER_REFRESH_PATH = "/api/v1/auth/"  # refresh and logout both live here, so the path is the same as staff
 STAFF_ROLES = ("owner", "staff", "viewer")
 
 
@@ -29,12 +37,12 @@ def is_staff_session(user):
     return bool(user and (user.is_superuser or user.is_staff or getattr(user, "role", "") in STAFF_ROLES))
 
 
-def _cookie_options(path, seconds):
+def _cookie_options(path, seconds, samesite="Strict"):
     return {
         "max_age": int(seconds),
         "httponly": True,
-        "secure": settings.STAFF_COOKIE_SECURE,
-        "samesite": "Strict",
+        "secure": settings.STAFF_COOKIE_SECURE,  # one switch for both kinds; False only for http://localhost
+        "samesite": samesite,
         "path": path,
     }
 
@@ -54,9 +62,42 @@ def set_staff_session(response, request, tokens):
 
 
 def clear_staff_session(response):
+    """Clears every sign-in cookie (staff and customer): a sign-out never leaves the other kind behind."""
     response.delete_cookie(ACCESS_COOKIE, path=ACCESS_PATH, samesite="Strict")
     response.delete_cookie(REFRESH_COOKIE, path=REFRESH_PATH, samesite="Strict")
+    response.delete_cookie(CUSTOMER_ACCESS_COOKIE, path=CUSTOMER_ACCESS_PATH, samesite="Lax")
+    response.delete_cookie(CUSTOMER_REFRESH_COOKIE, path=CUSTOMER_REFRESH_PATH, samesite="Lax")
     return response
+
+
+def set_customer_session(response, request, tokens):
+    """A customer's token pair in its own httpOnly cookies (SameSite=Lax), plus the readable CSRF cookie."""
+    access_seconds = settings.SIMPLE_JWT["ACCESS_TOKEN_LIFETIME"].total_seconds()
+    refresh_seconds = settings.SIMPLE_JWT["REFRESH_TOKEN_LIFETIME"].total_seconds()
+    response.set_cookie(
+        CUSTOMER_ACCESS_COOKIE, tokens["access"], **_cookie_options(CUSTOMER_ACCESS_PATH, access_seconds, "Lax")
+    )
+    response.set_cookie(
+        CUSTOMER_REFRESH_COOKIE, tokens["refresh"], **_cookie_options(CUSTOMER_REFRESH_PATH, refresh_seconds, "Lax")
+    )
+    get_token(request)
+    return response
+
+
+def set_session(response, request, tokens, user):
+    """The right cookie pair for this account: team accounts the staff cookies, everyone else the customer ones."""
+    if is_staff_session(user):
+        return set_staff_session(response, request, tokens)
+    return set_customer_session(response, request, tokens)
+
+
+def refresh_cookie(request):
+    """(raw refresh token, is_staff_cookie) from the request's cookies, staff first; (None, False) if there is none."""
+    if request.COOKIES.get(REFRESH_COOKIE):
+        return request.COOKIES[REFRESH_COOKIE], True
+    if request.COOKIES.get(CUSTOMER_REFRESH_COOKIE):
+        return request.COOKIES[CUSTOMER_REFRESH_COOKIE], False
+    return None, False
 
 
 def enforce_csrf(request):
@@ -84,11 +125,19 @@ class CookieJWTAuthentication(JWTAuthentication):
                     session_limits.check(result[1].payload)
             return result
         raw = request.COOKIES.get(ACCESS_COOKIE)
+        if raw:
+            token = self.get_validated_token(raw)
+            enforce_csrf(request)
+            user = self.get_user(token)
+            if is_staff_session(user):  # FL-22b: idle and 8-hour limits; a cookie without session claims is refused
+                session_limits.check(token.payload)
+            return user, token
+        raw = request.COOKIES.get(CUSTOMER_ACCESS_COOKIE)
         if not raw:
             return None
         token = self.get_validated_token(raw)
         enforce_csrf(request)
         user = self.get_user(token)
-        if is_staff_session(user):  # FL-22b: idle and 8-hour limits; a cookie without session claims is refused
-            session_limits.check(token.payload)
+        if is_staff_session(user):  # a team token never rides in the customer cookie (it would skip the team limits)
+            raise exceptions.AuthenticationFailed("Team accounts sign in with the team session.", "staff_in_customer")
         return user, token
