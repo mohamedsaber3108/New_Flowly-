@@ -71,3 +71,14 @@ None is merged into integration. None was deleted. Suggested order is the one in
 | Admin AI agent module (FLW-ADM-AI-01, 02) | not built | P3 | L | Needs the AI budget decision first. |
 | Page fade of the motion rules (FUX-04 rest, FLW-FUX-04) | not built | P3 | S | Tokens are in #26; page fade is not started. Added in pass 2. |
 | Log-based error count in the health panel (FLW-SEC-05, matrix O19-13) | not built | P3 | M | Not started. Added in pass 2. |
+
+## Frozen work in flight (owner freeze)
+
+Live is main at `3ebf335` (code). GitHub shows 3 open PRs. Every branch is an ancestor of `origin/main` (none is unmerged).
+
+- Cross-spawn 7.1.1 override plus removing the scoped audit ignore (GHSA-ghv9-86vm-4v8m) in CI. Where: not a branch yet. Allowed at 23:10 UTC, the only permitted change. Left: make the override, drop the ignore flag from the CI audit step, get CI green.
+- `deploy/deploy.sh` `install_backup_copy` did not install the root-owned backup copy during deploy. Where: deploy script on main. It was installed by hand; the cause is unknown. Left: find the cause (the step, the sudo rule or the path), fix, and test on the next deploy.
+- PR 50 `flowly/feat-funnel-lanes`: open on GitHub, content is already in main. Left: close as merged via the batch.
+- PR 57 `flowly/fix-reset-ends-sessions`: open on GitHub, content is already in main. Left: close as merged via the batch.
+- PR 58 `flowly/fix-email-change-verify`: open on GitHub, content is already in main. Left: close as merged via the batch.
+- Unmerged branches with real work: none found (`git branch -r --no-merged origin/main` is empty).
