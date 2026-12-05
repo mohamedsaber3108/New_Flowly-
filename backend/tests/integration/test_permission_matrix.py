@@ -455,11 +455,12 @@ def test_a_viewer_cannot_change_add_or_delete_in_the_django_admin_even_with_ever
     assert other_user.role == "customer"
 
 
-def test_the_mark_actions_are_not_offered_to_a_viewer_but_the_csv_export_still_is():
+def test_a_viewer_gets_no_bulk_action_at_all_not_even_the_csv_export():
+    # FLW-ADM-10 (matrix ADM-19): a viewer has no bulk actions. Before, the CSV export was still offered (FL-07b).
     client, _ = viewer_client(with_permissions=True)
     RequestFactory()
     page = client.get("/admin/leads/request/").content.decode()
-    assert "Export selected as CSV" in page  # reading is allowed
+    assert "Export selected as CSV" not in page
     assert "Mark as confirmed" not in page and "Mark as in review" not in page and "Mark as declined" not in page
 
 
@@ -470,6 +471,8 @@ def test_staff_and_the_owner_keep_the_mark_actions_when_they_may_change():
     client.force_login(root)
     page = client.get("/admin/leads/request/").content.decode()
     assert "Mark as confirmed" in page
-    client.post("/admin/leads/request/", {"action": "mark_confirmed", "_selected_action": [str(req.pk)]})
+    from tests.admin_bulk import confirm  # FLW-ADM-10: preview first, then confirm with its token
+
+    confirm(client, "/admin/leads/request/", "mark_confirmed", [req.pk])
     req.refresh_from_db()
     assert req.status == "confirmed"
