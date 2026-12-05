@@ -6,13 +6,13 @@
 | Live sha | `5defb70` (full `5defb709a431ff4155af69b919a3c1b1b8bc5d83`) | Recorded in `.usam-ops/plan/DEPLOY_BATCH.md` ("deployed by the owner 2026-11-27 22:48 UTC") and given by chat-3. **No server read confirms it.** The live site shows no sha until PR 31. |
 | Live health | `https://flowly.usamif.com/health/` gave 200 `{"status":"ok","database":"ok","mail":"console"}` | Public check by chat-3, 2026-12-05 14:06 UTC |
 | Deploy branch | `origin/flowly/integration`, tip `2de675c` | `deploy/deploy.sh` defaults to `main`; the deploy sheet sets `BRANCH=flowly/integration` |
-| `origin/main` | `fe3db5d` "docs: live on flowly.usamif.com". It is 0 commits ahead and 142 behind integration. | `git rev-list --count origin/main..origin/flowly/integration` = 142 |
+| `origin/main` | `055985d` (merge of PR 65, the pass 1 closeout docs). Before that it was `fe3db5d` "docs: live on flowly.usamif.com". It is 2 commits ahead (both docs/closeout) and 142 behind integration. | `git rev-list --left-right --count origin/main...origin/flowly/integration` = `2 142` (pass 2, 2026-12-05) |
 
 **How to read "Merged to main".** No PR was ever merged into `main`. All 30 merged PRs went into `origin/flowly/integration`. In this file the column "Merged to main" is judged against `origin/flowly/integration`. See REMAINING.md item P1-1 (drift owner decision).
 
-**Marks.** ✅ has evidence in Notes. ❌ means not built, not merged or not deployed. ❓ means unclear, with the reason. "Deployed" is ✅ only when the merge sha is an ancestor of live `5defb70`. "Verified live" is ✅ only when chat-3 or the owner ran a check that proves the feature. The only live checks on record are: `/health/` 200 and 4 public pages 200 after the 2026-11-27 22:48 deploy, and the `/health/` 200 of 2026-12-05 14:06.
+**Marks.** ✅ has evidence in Notes. ❌ means not built, not merged or not deployed. ❓ means unclear, with the reason. "Deployed" is ✅ only when the merge sha is an ancestor of live `5defb70`. "Verified live" is ✅ only when chat-3 or the owner ran a check that proves the feature. The only live checks on record are: `/health/` 200 and 4 public pages (`/`, `/services`, `/ar`, `/team`) 200 after the 2026-11-27 22:48 deploy (owner's deploy record), and the `/health/` 200 of 2026-12-05 14:06 (chat-3).
 
-**Tally (74 rows).** ✅ deployed and verified: 2. ❌ (not built, not merged or not deployed): 47. ❓ (deployed but not verified, or owner decision): 25.
+**Tally (79 rows in the tables below, recounted in pass 2; pass 1 said 74 but the tables held 73, and pass 2 added 6 grouped rows).** ✅ deployed and verified: 1. ❌ (not built, not merged or not deployed): 48. ❓ (deployed but not verified, or owner decision): 30.
 
 "New" in Feature means requested since 2026-11-27 (orders 018 and 019).
 
@@ -20,11 +20,11 @@
 
 | Feature | Requested | Built | Merged to main | Deployed | Verified live | Notes |
 |---|---|---|---|---|---|---|
-| Core site: 45 services, 14 industries, intake, booking, status lookup, health | ✅ | ✅ | ✅ | ✅ | ✅ | In the base code. Health 200 and 4 public pages 200 on 2026-11-27; health 200, database ok on 2026-12-05 14:06. |
+| Core site: 45 services, 14 industries, intake, booking, status lookup, health | ✅ | ✅ | ✅ | ✅ | ✅ | In the base code. Health 200 and 4 public pages 200 on 2026-11-27 (owner's deploy record in `DEPLOY_BATCH.md`); health 200, database ok on 2026-12-05 14:06 (chat-3). Proves the site is up, not each of the 45 services. |
 | CI pipeline, jsx-a11y lint, CI follow-ups | ✅ | ✅ | ✅ #1 `623df89`, #14 `25a8b6e` | ✅ | ❓ | Not a live feature. GitHub Actions green on heads per the Lead. Not re-read. |
 | Argon2 hasher behind a flag | ✅ | ✅ | ✅ #2 `b4e9b2f` | ✅ | ❓ | No live check on record. |
 | Permission matrix tests | ✅ | ✅ | ✅ #3 `c3010c9`, #17 `1570f49` | ✅ | ❓ | Tests only. |
-| Frontend rebuilt from GitHub, legacy API moved | ✅ | ✅ | ✅ #4 `c15445f`, #7 `ffe4ab1` | ✅ | ✅ | Public pages answered 200 after the 2026-11-27 deploy. |
+| Frontend rebuilt from GitHub, legacy API moved | ✅ | ✅ | ✅ #4 `c15445f`, #7 `ffe4ab1` | ✅ | ❓ | Pass 2: was ✅. Pages answering 200 (deploy record, 2026-11-27) does not show which build is served. No check of the built bundle on record. |
 | Shared team key retired | ✅ | ✅ | ✅ #5 `561e4ea` | ✅ | ❓ | `/api/health` `sharedAdminToken:false` is in the 2de675c live checks, not run. |
 | Append-only audit log, MFA and settings events | ✅ | ✅ | ✅ #6 `6c2913a`, #21 `a732089` | ✅ | ❓ | Audit migrations 0001 to 0003 applied on 2026-11-27 (deploy record). No feature check. |
 | Staff MFA and lockout | ✅ | ✅ | ✅ #8 `8d8821f` | ✅ | ❓ | No live check on record. |
@@ -113,10 +113,16 @@ Built = branch with commits and a Reviewer or local test on record. Merged, Depl
 | New: launch gates, penetration review (SEC-19, SEC-20) | ✅ | ❓ | ❌ | ❌ | ❌ | Owner decision (legal, paid). |
 | New: native Arabic reader review (FUX-21) | ✅ | ❓ | ❌ | ❌ | ❌ | Owner decision: who reads. |
 | New: SHC-08 new shared repos; SHC-17 hosting move | ✅ | ❓ | ❌ | ❌ | ❌ | Owner decision (repos, cost). |
+| New (pass 2): page fade of the motion rules (FUX-04 rest) | ✅ | ❌ | ❌ | ❌ | ❌ | Tokens merged in #26; page fade not started (FLW-FUX-04). |
+| New (pass 2): follow-up and campaign emails (ADM-22); WhatsApp or SMS (SHC-11); calendar and CRM providers (NEW-05, NEW-06); referral and ads (NEW-12) | ✅ | ❓ | ❌ | ❌ | ❌ | Owner decision (paid service, consent). |
+| New (pass 2): case studies (NEW-11); more languages (NEW-14); free-plans register (ADM-27); open owner inputs (SHC-15); design tools licence (FUX-18) | ✅ | ❓ | ❌ | ❌ | ❌ | Owner decision (needs real clients, a person or a licence check). |
+| New (pass 2): AI model candidates and GPU (AI-09); model evals (AI-17); token credits (AI-13) | ✅ | ❓ | ❌ | ❌ | ❌ | Owner decision (money, needs a model). |
+| New (pass 2): staging and tested rollback (SEC-17); pinned deploy (SEC-21); manual a11y checks and per-role journeys (TST-12, TST-13, TST-14); deploy-sheet gaps | ✅ | ❓ | ❌ | ❌ | ❌ | Owner decision or staging (OD-07, OD-09, order 016 paused SEC-21). |
+| New (pass 2): log-based error count in the health panel (FLW-SEC-05) | ✅ | ❌ | ❌ | ❌ | ❌ | Not started; named in matrix O19-13. |
 
 ## 5. Branches
 
-Against `origin/main` there are 65 remote `flowly/*` branches not merged: 30 are heads of PRs 1 to 30 (merged into integration), 1 is `flowly/integration` itself, and 34 are not in integration. The 34 are listed below. Last commit is `git log -1` of the branch, as fetched by chat-3. "Complete" means the branch carries its task with reviewed fixes. Nothing is a duplicate. None was deleted.
+Against `origin/main` there are 65 remote `flowly/*` branches not merged: 30 are heads of PRs 1 to 30 (merged into integration), 1 is `flowly/integration` itself, and 34 are not in integration. The 34 are listed below. Pass 2 re-listed `branch -r --no-merged origin/flowly/integration`: the same 34 `flowly/*` branches, every sha and subject below matches. It also lists `origin/closeout/2026-12-05` (the pass 1 docs branch, merged to main as PR 65 but not into integration; not a Flowly feature) and `origin/main` itself. Last commit is `git log -1` of the branch, as fetched by chat-3. "Complete" means the branch carries its task with reviewed fixes. Nothing is a duplicate. None was deleted.
 
 | PR | Branch | Last commit (sha, date, subject) | State |
 |---|---|---|---|
@@ -156,3 +162,26 @@ Against `origin/main` there are 65 remote `flowly/*` branches not merged: 30 are
 | #64 | `origin/flowly/fix-viewer-mfa` | `816b85a` 2026-12-02 SR-05: viewers need a second factor when REQUIRE_STAFF_MFA is on | Complete (code part). |
 
 The PR number of each branch comes from the deploy audit and `DEPLOY_BATCH.md`. Open or closed state on GitHub was not read (no network).
+
+## Pass 2 (2026-12-05): 73 table rows and 34 branches checked, 12 fixed
+
+Checked by a second worker from scratch, no network, base `origin/flowly/integration` `2de675c`.
+
+Checked and correct:
+- All 34 unmerged `flowly/*` branches: sha and subject match the Branches table.
+- All 30 merge shas exist and are on integration. The 23 for PRs 1 to 23 are ancestors of live `5defb70`. The 7 for PRs 24 to 30 are not, so Deployed ❌ is right.
+- Counts: 142 behind, 119 (live vs main), 23 commits and 50 files (live to 2de675c). Three VERIFY paths match the DEPLOY_NOW files (backup.sh, rollback.sh, `/root/flowly-*-before-2de675c`).
+
+Fixed:
+1. `origin/main` is now `055985d` (2 ahead, 142 behind), not `fe3db5d` (CHECKLIST header row).
+2. VERIFY_COMMANDS: main sha, `2 142`, branch list now includes `origin/closeout/2026-12-05` and `origin/main`.
+3. VERIFY_COMMANDS: the server count `HEAD..origin/main` is `2` after a fetch, not `0`.
+4. REMAINING header: main sha.
+5. Frontend rebuilt row: Verified live ✅ changed to ❓ (200 on pages does not prove the build).
+6. Core site row and Marks text: evidence now says who recorded the 200s (owner's deploy record; chat-3).
+7. Tally: tables held 73 rows, not 74; with the 6 rows added in fix 9 the total is 79 (1 ✅, 48 ❌, 30 ❓).
+8. Branches text: added `origin/closeout/2026-12-05` and `origin/main` to the `--no-merged integration` list.
+9. Six grouped rows missing from the checklist added (matrix rows FUX-04 rest, ADM-22, SHC-11, NEW-05, NEW-06, NEW-11, NEW-12, NEW-14, ADM-27, SHC-15, FUX-18, AI-09, AI-13, AI-17, SEC-17, SEC-21, TST-12 to TST-14, FLW-SEC-05).
+10. REMAINING: the same missing items added with priority (4 owner or blocked rows, 2 not-built rows).
+11. VERIFY step 5.4: the deploy block also takes a second backup and revokes staff tokens (everyone signs in again).
+12. Not changed, noted: the "Merged to main" column means merged to integration (explained under the legend; no PR ever went to main).
