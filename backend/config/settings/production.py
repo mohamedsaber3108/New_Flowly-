@@ -25,9 +25,15 @@ EMAIL_BACKEND = config(
     default=(
         "django.core.mail.backends.smtp.EmailBackend"
         if config("EMAIL_HOST_USER", default="")
-        else "django.core.mail.backends.console.EmailBackend"
+        else "apps.core.console_mail.EmailBackend"  # console that hides reset and verification secrets (FLW-AI-01)
     ),
 )
+if EMAIL_BACKEND == "django.core.mail.backends.console.EmailBackend":
+    EMAIL_BACKEND = "apps.core.console_mail.EmailBackend"  # even when the plain console backend is set in .env
+
+# Give up on a mail server that does not answer after 10 seconds (Django's default is no timeout), so a slow or
+# dead SMTP host cannot hold a gunicorn worker while a visitor waits for their request to be saved.
+EMAIL_TIMEOUT = config("EMAIL_TIMEOUT", default=10, cast=int)
 
 # TLS terminates at Nginx, which sets X-Forwarded-Proto.
 SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")

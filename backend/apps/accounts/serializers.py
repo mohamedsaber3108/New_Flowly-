@@ -4,8 +4,37 @@ from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError as DjangoValidationError
 from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
+from rest_framework_simplejwt.exceptions import TokenError
+from rest_framework_simplejwt.serializers import TokenRefreshSerializer
+from rest_framework_simplejwt.tokens import RefreshToken
 
 User = get_user_model()
+
+
+class MfaAwareRefreshSerializer(TokenRefreshSerializer):
+    """While REQUIRE_STAFF_MFA is on, owner/staff cannot refresh a token that was issued without a second factor
+    (for example one issued before the switch). Rotation keeps the "mfa" claim, so a proven session stays proven."""
+
+    def validate(self, attrs):
+        from apps.security import service as mfa_service
+
+        from . import session_cookie, session_limits
+
+        token = RefreshToken(attrs["refresh"])  # an invalid or blacklisted token raises TokenError as usual
+        user = User.objects.filter(pk=token.get("user_id")).first()
+        # SR-01/SR-02: a refresh token issued before the user's cut-off is refused even if it was not blacklisted yet
+        # (for example one made in the moment between the blacklist query and the cut-off).
+        cutoff = getattr(user, "tokens_valid_after", None)
+        if cutoff is not None and token.get("iat", 0) < cutoff.timestamp():
+            raise TokenError("Your session ended. Sign in again.")
+        if user is not None and session_cookie.is_staff_session(user):
+            # FL-22b: the idle (30 minutes) and absolute (8 hours) limits; a team token with no session claims
+            # (issued before they existed) is refused too. Customers are never checked.
+            session_limits.check(token.payload, touch=True)
+        if settings.REQUIRE_STAFF_MFA:
+            if user is not None and mfa_service.is_team_user(user) and not token.get("mfa"):
+                raise TokenError("Sign in again with your verification code.")
+        return super().validate(attrs)
 
 
 def _validate_password(value, user=None):

@@ -44,17 +44,25 @@ INSTALLED_APPS = [
     "apps.core",
     "apps.accounts",
     "apps.leads",
+    "apps.security",
+    "apps.audit",
+    "apps.engines",
 ]
 
 MIDDLEWARE = [
     "django.middleware.security.SecurityMiddleware",
+    "apps.core.csp.ContentSecurityPolicyMiddleware",  # SR-06: CSP for the pages Django serves
+    "apps.core.middleware.StaffApiNoStoreMiddleware",
     "whitenoise.middleware.WhiteNoiseMiddleware",
     "corsheaders.middleware.CorsMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
+    "apps.core.admin_locale.AdminLocaleMiddleware",
     "django.middleware.common.CommonMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
     "django.contrib.auth.middleware.AuthenticationMiddleware",
+    "apps.security.middleware.StaffSessionLimitsMiddleware",
     "allauth.account.middleware.AccountMiddleware",
+    "apps.audit.context.AuditContextMiddleware",
     "django.contrib.messages.middleware.MessageMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
 ]
@@ -99,7 +107,21 @@ AUTH_PASSWORD_VALIDATORS = [
     {"NAME": "django.contrib.auth.password_validation.CommonPasswordValidator"},
     {"NAME": "django.contrib.auth.password_validation.NumericPasswordValidator"},
 ]
-PASSWORD_HASHERS = ["django.contrib.auth.hashers.PBKDF2PasswordHasher"]
+# Both hashers are always listed, so an Argon2 hash and a PBKDF2 hash both verify. The FIRST one is used for new
+# hashes and decides what gets upgraded at login:
+#   PASSWORD_HASH_ARGON2=False (default): PBKDF2 first. New hashes stay PBKDF2, nothing is upgraded. Safe to roll back.
+#   PASSWORD_HASH_ARGON2=True: Argon2 first. Each user's hash is upgraded to Argon2 the next time they sign in.
+# Once it has been True, roll back only to a commit that still lists Argon2 (see the FL-20 runbook in the PR).
+PASSWORD_HASH_ARGON2 = config("PASSWORD_HASH_ARGON2", default=False, cast=bool)
+
+
+def build_password_hashers(argon2_first):
+    argon2 = "django.contrib.auth.hashers.Argon2PasswordHasher"
+    pbkdf2 = "django.contrib.auth.hashers.PBKDF2PasswordHasher"
+    return [argon2, pbkdf2] if argon2_first else [pbkdf2, argon2]
+
+
+PASSWORD_HASHERS = build_password_hashers(PASSWORD_HASH_ARGON2)
 
 # Email verification is enforced at login by the API. Set to False only for demos.
 # Defaults to ON only when SMTP credentials are configured: without a mail server nobody could ever verify,
@@ -142,7 +164,7 @@ CSRF_TRUSTED_ORIGINS = config("CSRF_TRUSTED_ORIGINS", default="", cast=Csv())
 
 # --- REST framework ---------------------------------------------------------
 REST_FRAMEWORK = {
-    "DEFAULT_AUTHENTICATION_CLASSES": ["rest_framework_simplejwt.authentication.JWTAuthentication"],
+    "DEFAULT_AUTHENTICATION_CLASSES": ["apps.accounts.session_cookie.CookieJWTAuthentication"],
     "DEFAULT_PERMISSION_CLASSES": ["rest_framework.permissions.IsAuthenticated"],
     "DEFAULT_RENDERER_CLASSES": ["apps.core.renderers.EnvelopeJSONRenderer"],
     "DEFAULT_PARSER_CLASSES": [
@@ -178,6 +200,13 @@ REST_FRAMEWORK = {
     },
 }
 
+# Staff sign-in cookies (FL-22). Staff tokens live in httpOnly cookies; a bearer header for a staff account is
+# refused unless this is on (for a script or tool that cannot use a browser session). Customers are not affected.
+ALLOW_STAFF_BEARER = config("ALLOW_STAFF_BEARER", default=False, cast=bool)
+STAFF_COOKIE_SECURE = config("STAFF_COOKIE_SECURE", default=True, cast=bool)  # False only for http://localhost
+STAFF_SESSION_IDLE_SECONDS = config("STAFF_SESSION_IDLE_SECONDS", default=1800, cast=int)  # refresh cookie life
+CSRF_COOKIE_SAMESITE = "Strict"
+
 SIMPLE_JWT = {
     "ACCESS_TOKEN_LIFETIME": timedelta(minutes=15),
     "REFRESH_TOKEN_LIFETIME": timedelta(days=7),
@@ -197,6 +226,14 @@ SPECTACULAR_SETTINGS = {
     ),
     "VERSION": "1.0.0",
     "SERVE_INCLUDE_SCHEMA": False,
+    # SR-10: api/schema/, api/docs/ and api/redoc/ answer only to a signed-in team user (admin session or the staff
+    # sign-in); everyone else gets 404. Open while DEBUG is on.
+    "SERVE_PERMISSIONS": ["apps.core.permissions.TeamDocsPermission"],
+    "SERVE_AUTHENTICATION": [
+        # The Docs* classes treat any sign-in error (bad bearer, expired cookie) as anonymous, so it is a 404 too.
+        "apps.leads.auth.DocsSessionAuthentication",
+        "apps.leads.auth.DocsTeamJWTAuthentication",
+    ],
     "COMPONENT_SPLIT_REQUEST": True,
     "SCHEMA_PATH_PREFIX": r"/api/v1",
     "ENUM_NAME_OVERRIDES": {
@@ -211,13 +248,66 @@ CACHES = {
     "default": {
         "BACKEND": "django.core.cache.backends.db.DatabaseCache",
         "LOCATION": "flowly_cache_table",
-    }
+        # Django's default is 300 entries. When the table is full it deletes the lowest KEYS first (not the oldest),
+        # and every visitor's throttle key adds a row, so counters such as "assistant:model-calls:<day>" could
+        # be thrown away early and a cap would reset. 50000 rows is a few MB; when it is
+        # ever full, only 1 row in 10 is culled.
+        "OPTIONS": {"MAX_ENTRIES": 50000, "CULL_FREQUENCY": 10},
+    },
+    # SR-09: sign-in lockout counters (security/lockout.py) and team session marks (accounts/session_limits.py) live
+    # in their own table, so throttle and assistant keys in "default" can never cull them. Rows here come only from
+    # failed sign-ins (rate limited by auth_login) and team sessions, and expire within 15 minutes or 9 hours; a cull
+    # deletes expired rows first. A cull of live rows would need 1,000,000 live rows, far more than real use.
+    # `manage.py createcachetable` (run by deploy.sh and ec2-setup.sh) creates this table too.
+    "security": {
+        "BACKEND": "django.core.cache.backends.db.DatabaseCache",
+        "LOCATION": "flowly_security_cache",
+        "OPTIONS": {"MAX_ENTRIES": 1_000_000, "CULL_FREQUENCY": 10},
+    },
 }
 
 # --- Flowly business settings ----------------------------------------------
 ADMIN_TOKEN = config("ADMIN_TOKEN", default="")  # legacy /team bearer token (>= 32 chars)
+# Where `manage.py export_audit_log` writes its daily JSONL + SHA-256 files (a folder on the app server).
+AUDIT_EXPORT_DIR = config("AUDIT_EXPORT_DIR", default=str(BASE_DIR / "audit_exports"))
+# Booking reminder email (FLW-NEW-01, `manage.py send_booking_reminders`). Default OFF until mail is live: with it off
+# the command only reports what it would send. The window is in hours before the consultation starts.
+BOOKING_REMINDERS_ENABLED = config("BOOKING_REMINDERS_ENABLED", default=False, cast=bool)
+BOOKING_REMINDER_FROM_HOURS = config("BOOKING_REMINDER_FROM_HOURS", default=20, cast=int)
+BOOKING_REMINDER_TO_HOURS = config("BOOKING_REMINDER_TO_HOURS", default=28, cast=int)
+# Short notice: an appointment booked less than this many hours before it starts gets no reminder (its booking
+# receipt went out shortly before). Default taken: 36 hours; the owner may change it.
+BOOKING_REMINDER_MIN_LEAD_HOURS = config("BOOKING_REMINDER_MIN_LEAD_HOURS", default=36, cast=int)
+# Health panel (FLW-ADM-11). Both are read from the environment (deploy.sh writes the first into backend/.env).
+FLOWLY_GIT_SHA = config("FLOWLY_GIT_SHA", default="")  # deployed commit; empty = read .git/HEAD, else "unknown"
+FLOWLY_BACKUP_STAMP = config("FLOWLY_BACKUP_STAMP", default="")  # a file whose modified time is the last backup
+# The shared ADMIN_TOKEN is ignored (401) unless this is True. Default off: team members sign in with a named account.
+ALLOW_SHARED_ADMIN_TOKEN = config("ALLOW_SHARED_ADMIN_TOKEN", default=False, cast=bool)
+
+# --- Staff sign-in hardening (FL-09) ---------------------------------------
+# Owner/staff must prove a second factor (authenticator code or recovery code) at every sign-in entrance. Default
+# off, so deploying does not lock the team out: enrol everyone first (/account/mfa/enroll/), then set this to True.
+# People who already enrolled are asked for a code even while this is off.
+REQUIRE_STAFF_MFA = config("REQUIRE_STAFF_MFA", default=False, cast=bool)
+# Fernet key that encrypts the authenticator secrets in the database. Generate it on the server and keep it in .env:
+#   python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+MFA_ENCRYPTION_KEY = config("MFA_ENCRYPTION_KEY", default="")
+# 5 failed sign-ins within 15 minutes lock that account's sign-in for 15 minutes, on every entrance.
+LOGIN_LOCKOUT_ATTEMPTS = config("LOGIN_LOCKOUT_ATTEMPTS", default=5, cast=int)
+LOGIN_LOCKOUT_SECONDS = config("LOGIN_LOCKOUT_SECONDS", default=900, cast=int)
+# ... per email AND per IP address (5), plus a cap per IP across all emails (20) and one per email across all IPs (50).
+LOGIN_LOCKOUT_IP_ATTEMPTS = config("LOGIN_LOCKOUT_IP_ATTEMPTS", default=20, cast=int)
+LOGIN_LOCKOUT_EMAIL_ATTEMPTS = config("LOGIN_LOCKOUT_EMAIL_ATTEMPTS", default=50, cast=int)
+# Django admin sessions of staff: signed out after 30 minutes without a request, and after 8 hours in all.
+ADMIN_SESSION_IDLE_SECONDS = config("ADMIN_SESSION_IDLE_SECONDS", default=1800, cast=int)
+ADMIN_SESSION_MAX_SECONDS = config("ADMIN_SESSION_MAX_SECONDS", default=28800, cast=int)
 TEAM_NOTIFY_EMAIL = config("TEAM_NOTIFY_EMAIL", default="")
 ASSISTANT_LOG_ENABLED = config("ASSISTANT_LOG_ENABLED", default=False, cast=bool)
+# Kill switch: the assistant uses an AI model ONLY when this is True AND a provider is configured. Default off, so the
+# catalog guide answers (no provider cost, no model risk) until the owner switches it on (FL-17).
+ASSISTANT_AI_ENABLED = config("ASSISTANT_AI_ENABLED", default=False, cast=bool)
+# Most model calls per day (Africa/Cairo day) across the whole site. Over the limit, visitors get the guide.
+ASSISTANT_DAILY_LIMIT = config("ASSISTANT_DAILY_LIMIT", default=200, cast=int)
 AI_PROVIDER = config("AI_PROVIDER", default="")  # bedrock | compatible | dify | "" (guide only)
 AI_API_URL = config("AI_API_URL", default="")
 AI_API_KEY = config("AI_API_KEY", default="")
@@ -228,7 +318,8 @@ BEDROCK_MODEL_ID = config("BEDROCK_MODEL_ID", default="")
 AWS_REGION = config("AWS_REGION", default="us-east-1")
 
 # --- i18n -------------------------------------------------------------------
-LANGUAGE_CODE = "en-us"
+LANGUAGE_CODE = "en-us"  # default taken: English unless the admin visitor asks for Arabic (cookie or browser)
+LANGUAGES = [("en", "English"), ("ar", "العربية")]
 TIME_ZONE = "Africa/Cairo"
 USE_I18N = True
 USE_TZ = True
@@ -248,7 +339,10 @@ DATA_UPLOAD_MAX_MEMORY_SIZE = 1024 * 1024
 FILE_UPLOAD_MAX_MEMORY_SIZE = MAX_UPLOAD_SIZE_MB * 1024 * 1024
 
 # --- Email ------------------------------------------------------------------
-EMAIL_BACKEND = config("EMAIL_BACKEND", default="django.core.mail.backends.console.EmailBackend")
+# Default: the console backend that hides reset and verification secrets (FLW-AI-01). Real SMTP is unchanged.
+EMAIL_BACKEND = config("EMAIL_BACKEND", default="apps.core.console_mail.EmailBackend")
+if EMAIL_BACKEND == "django.core.mail.backends.console.EmailBackend":
+    EMAIL_BACKEND = "apps.core.console_mail.EmailBackend"  # never print sign-in secrets, even if set by hand
 EMAIL_HOST = config("EMAIL_HOST", default="localhost")
 EMAIL_PORT = config("EMAIL_PORT", default=587, cast=int)
 EMAIL_USE_TLS = config("EMAIL_USE_TLS", default=True, cast=bool)

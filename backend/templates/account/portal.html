@@ -7,17 +7,7 @@
   <meta name="theme-color" content="#f8f6f0">
   <title>My Flowly account</title>
   <link rel="icon" href="/favicon.svg">
-  <script>
-    /* Apply the visitor's language and theme before first paint (same keys as the main site). */
-    (function () {
-      try {
-        var ar = localStorage.getItem('flowly-language') === 'ar';
-        document.documentElement.lang = ar ? 'ar' : 'en';
-        document.documentElement.dir = ar ? 'rtl' : 'ltr';
-        document.documentElement.setAttribute('data-theme', localStorage.getItem('flowly-theme') === 'dark' ? 'dark' : 'light');
-      } catch (e) {}
-    })();
-  </script>
+  <script src="{% static 'account/boot.js' %}"></script>
   <link rel="stylesheet" href="{% static 'account/portal.css' %}">
 </head>
 <body data-google="{{ google_enabled|yesno:'1,0' }}">

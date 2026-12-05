@@ -1,0 +1,79 @@
+{% load static %}<!doctype html>
+<html lang="en" dir="ltr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>Two-step verification | Flowly</title>
+  {# Same language setting as the account portal (localStorage "flowly-language"). Set before the page is drawn. #}
+  {# Script and styles are static files (no inline code), for the Content-Security-Policy (SR-06). #}
+  <script src="{% static 'mfa/enroll-boot.js' %}"></script>
+  <link rel="stylesheet" href="{% static 'mfa/enroll.css' %}">
+</head>
+<body>
+<main id="main" tabindex="-1">
+  <h1><span lang="en">Two-step verification</span><span lang="ar">التحقق بخطوتين</span></h1>
+  <p>
+    <span lang="en">For owner and staff accounts. You need an authenticator app (any app that supports 6-digit time codes).</span>
+    <span lang="ar">لحسابات المالك والفريق. تحتاج تطبيق مصادقة (أي تطبيق يدعم رموزًا زمنية من ٦ أرقام).</span>
+  </p>
+  {% if error %}<p class="err" id="err" role="alert">{{ error }}</p>{% endif %}
+
+  {% if step == "credentials" %}
+    <form method="post" action="/account/mfa/enroll/">
+      {% csrf_token %}
+      <input type="hidden" name="step" value="credentials">
+      <label for="email"><span lang="en">Email</span><span lang="ar">البريد الإلكتروني</span></label>
+      <input id="email" name="email" type="email" dir="ltr" autocomplete="username" required>
+      <label for="password"><span lang="en">Password</span><span lang="ar">كلمة المرور</span></label>
+      <input id="password" name="password" type="password" dir="ltr" autocomplete="current-password" required>
+      <button type="submit"><span lang="en">Continue</span><span lang="ar">متابعة</span></button>
+    </form>
+    <p>
+      <span lang="en">Already set up? <a href="/account/">Go back and sign in</a>.</span>
+      <span lang="ar">فعّلته من قبل؟ <a href="/account/">ارجع وسجّل الدخول</a>.</span>
+    </p>
+  {% elif step == "confirm" %}
+    <div class="box">
+      <p>
+        <span lang="en"><strong>Step 1.</strong> Add this account to your authenticator app. Use "enter a setup key" and type or paste this key:</span>
+        <span lang="ar"><strong>الخطوة ١.</strong> أضف هذا الحساب إلى تطبيق المصادقة. اختر «إدخال مفتاح الإعداد» واكتب هذا المفتاح أو الصقه:</span>
+      </p>
+      <p><bdi dir="ltr"><code id="secret" dir="ltr">{{ secret }}</code></bdi></p>
+      <p>
+        <span lang="en">Or open this link on the phone that has the app: <a href="{{ uri }}">add to authenticator</a>.</span>
+        <span lang="ar">أو افتح هذا الرابط على الهاتف الذي فيه التطبيق: <a href="{{ uri }}">أضِف إلى تطبيق المصادقة</a>.</span>
+      </p>
+      <p>
+        <span lang="en">Account name: <bdi dir="ltr">Flowly</bdi>. Type: time-based. Digits: <bdi dir="ltr">6</bdi>.</span>
+        <span lang="ar">اسم الحساب: <bdi dir="ltr">Flowly</bdi>. النوع: زمني. عدد الأرقام: <bdi dir="ltr">6</bdi>.</span>
+      </p>
+    </div>
+    <form method="post" action="/account/mfa/enroll/">
+      {% csrf_token %}
+      <input type="hidden" name="step" value="confirm">
+      <p>
+        <span lang="en"><strong>Step 2.</strong> Type the 6-digit code the app shows now.</span>
+        <span lang="ar"><strong>الخطوة ٢.</strong> اكتب الرمز المكوّن من ٦ أرقام الذي يظهره التطبيق الآن.</span>
+      </p>
+      <label for="code"><span lang="en">Verification code</span><span lang="ar">رمز التحقق</span></label>
+      <input id="code" name="code" type="text" dir="ltr" inputmode="numeric" autocomplete="one-time-code" required>
+      <button type="submit"><span lang="en">Turn on two-step verification</span><span lang="ar">تفعيل التحقق بخطوتين</span></button>
+    </form>
+  {% elif step == "done" %}
+    <div class="box">
+      <p><strong><span lang="en">Two-step verification is on.</span><span lang="ar">تم تفعيل التحقق بخطوتين.</span></strong></p>
+      <p>
+        <span lang="en">Save these recovery codes somewhere safe. Each one works once, if you lose your phone. They are shown only now.</span>
+        <span lang="ar">احفظ رموز الاسترداد هذه في مكان آمن. كل رمز يعمل مرة واحدة إذا فقدت هاتفك. تظهر الآن فقط.</span>
+      </p>
+      <pre id="codes" dir="ltr">{% for c in codes %}{{ c }}
+{% endfor %}</pre>
+      <p><a href="/account/"><span lang="en">Back to sign in</span><span lang="ar">العودة لتسجيل الدخول</span></a></p>
+    </div>
+  {% endif %}
+</main>
+{# Server messages are English. In Arabic mode the known ones are swapped for their Arabic text (static file). #}
+<script src="{% static 'mfa/enroll-ar.js' %}"></script>
+</body>
+</html>

@@ -1,0 +1,44 @@
+/* Flowly admin theme (FLW-DJA-01): the one file of brand variables for the Django admin (Unfold).
+   Colour scales live in backend/config/unfold.py (COLORS); the values here are the exact brand hex used by the
+   small rules below. Same palette as frontend/app/globals.css. */
+:root {
+  --flowly-action: #ce4816;
+  --flowly-action-hover: #be3b0e;
+  --flowly-on-action: #fff;
+  --flowly-cream: #f8f6f0;
+  --flowly-sage: #e9ede4;
+  --flowly-charcoal: #292a25;
+  --flowly-focus: #a43f16;
+}
+
+html.dark {
+  --flowly-focus: #ffac83;
+}
+
+/* Main buttons: action orange, white label, in light and dark. */
+.bg-primary-600,
+button[type="submit"].bg-primary-600,
+input[type="submit"].bg-primary-600 {
+  background-color: var(--flowly-action);
+  color: var(--flowly-on-action);
+}
+.bg-primary-600:hover {
+  background-color: var(--flowly-action-hover);
+}
+
+:focus-visible {
+  outline-color: var(--flowly-focus);
+}
+
+/* Arabic: a font that has Arabic letters, and numbers/emails/codes stay left-to-right inside right-to-left text. */
+html[lang^="ar"] body {
+  font-family: "Noto Sans Arabic", "Segoe UI", Tahoma, Arial, sans-serif;
+}
+html[dir="rtl"] input[type="email"],
+html[dir="rtl"] input[type="password"],
+html[dir="rtl"] input[type="url"],
+html[dir="rtl"] input[inputmode="numeric"],
+html[dir="rtl"] code {
+  direction: ltr;
+  text-align: start;
+}

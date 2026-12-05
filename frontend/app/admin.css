@@ -1,0 +1,186 @@
+/* Web admin shell (/admin). Plain CSS on the site's variables (--bg, --surface, --ink, --line, --accent ...).
+   Logical properties only (inline-start/end), so the layout mirrors in Arabic. Motion uses the USAM kit tokens;
+   the reduced-motion rule in globals.css switches every transition and animation off. */
+.adm{display:flex;min-block-size:100vh;background:var(--bg);color:var(--ink);font-size:14px}
+.adm-center{align-items:center;justify-content:center;padding:24px}
+.adm a{color:inherit}
+.adm small{display:block;color:var(--muted);font-size:11px}
+.adm-sr{position:absolute;inline-size:1px;block-size:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.adm-grow{flex:1}
+.adm kbd{font:inherit;font-size:10px;border:1px solid var(--line);border-radius:4px;padding:1px 5px;background:var(--soft)}
+/* sidebar */
+.adm-side{inline-size:232px;flex:none;background:var(--surface);border-inline-end:1px solid var(--line);display:flex;flex-direction:column;position:sticky;inset-block-start:0;block-size:100vh;transition:inline-size var(--usam-motion-duration-sidebar) var(--usam-motion-easing-drawer)}
+.adm.is-collapsed .adm-side{inline-size:60px}
+.adm-side-head{display:flex;justify-content:flex-end;padding:10px}
+.adm-side ul{list-style:none;margin:0;padding:6px 8px;display:grid;gap:2px}
+.adm-side nav a{display:flex;align-items:center;gap:12px;padding:10px 12px;border-radius:8px;text-decoration:none;font-weight:600;font-size:13px;white-space:nowrap;overflow:hidden;transition:background var(--usam-motion-duration-hover)}
+.adm-side nav a:hover{background:var(--soft)}
+.adm-side nav a.current{background:var(--peach);color:var(--accent-deep)}
+/* FLW-TST-01: --accent-deep on peach is 4.44:1 (needs 4.5); a shade darker for the light theme only (4.8:1) */
+:root:not([data-theme=dark]) .adm-side nav a.current{color:#b5380d}
+/* small orange notes (period of a KPI) use the readable orange, not the brand orange (3.5:1) */
+.adm-def em{color:var(--accent-deep)}
+.adm-side nav svg{flex:none}
+.adm.is-collapsed .adm-label{display:none}
+.adm-only-narrow{display:none}
+/* top bar and body */
+.adm-body{flex:1;min-inline-size:0;display:flex;flex-direction:column}
+.adm-top{display:flex;align-items:center;gap:10px;padding:10px 20px;border-block-end:1px solid var(--line);background:var(--surface);position:sticky;inset-block-start:0;z-index:20}
+.adm-brand{display:inline-flex;align-items:center;gap:10px;text-decoration:none;font-weight:800;font-size:17px;letter-spacing:-.02em}
+.adm-env{font-size:10px;font-weight:700;letter-spacing:.08em;border-radius:5px;padding:3px 7px;border:1px solid var(--line);background:var(--soft)}
+.adm-env.production{background:#b42318;color:#fff;border-color:#b42318}
+.adm-env.staging{background:#fef0c7;color:#7a2e0e;border-color:#f5c26b}
+.adm-btn,.adm-icon{border:1px solid var(--line);background:var(--surface);color:var(--ink);border-radius:7px;padding:7px 12px;font-size:12px;font-weight:600;display:inline-flex;align-items:center;gap:7px;cursor:pointer;text-decoration:none;transition:background var(--usam-motion-duration-hover),border-color var(--usam-motion-duration-hover)}
+.adm-icon{padding:7px;inline-size:34px;block-size:34px;justify-content:center}
+.adm-btn:hover,.adm-icon:hover{background:var(--soft)}
+.adm-btn.primary{background:var(--action,#ce4816);border-color:var(--action,#ce4816);color:#fff}
+.adm-btn:disabled{opacity:.5;cursor:not-allowed}
+.adm-linkbtn{background:none;border:0;padding:0;font:inherit;font-weight:700;cursor:pointer;color:inherit}
+.adm :focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+.adm-user{position:relative}
+.adm-menu{position:absolute;inset-inline-end:0;inset-block-start:calc(100% + 6px);background:var(--surface);border:1px solid var(--line);border-radius:10px;box-shadow:var(--shadow);padding:12px;min-inline-size:220px;z-index:30;animation:adm-in var(--usam-motion-duration-dialog) var(--usam-motion-easing-standard)}
+.adm-menu p{margin:0 0 10px}
+#adm-main{padding:22px 24px 48px;outline:none;animation:adm-fade var(--usam-motion-duration-page-fade-admin) var(--usam-motion-easing-standard)}
+@keyframes adm-fade{from{opacity:0;transform:translateY(var(--usam-motion-distance-rise))}to{opacity:1;transform:none}}
+@keyframes adm-in{from{opacity:0;transform:scale(var(--usam-motion-dialog-scale-from))}to{opacity:1;transform:none}}
+/* page frame */
+.adm-crumbs ol{list-style:none;display:flex;gap:8px;padding:0;margin:0 0 6px;font-size:12px;color:var(--muted)}
+.adm-crumbs li+li:before{content:'/';margin-inline-end:8px}
+.adm-head{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-block-end:16px}
+.adm-head h1{font-size:26px;line-height:1.3;letter-spacing:-.02em;font-weight:600}
+.adm-actions{display:flex;gap:8px;flex-wrap:wrap}
+.adm-filters{display:flex;gap:12px;flex-wrap:wrap;align-items:end;margin-block-end:16px}
+.adm-field{display:grid;gap:5px;font-size:11px;font-weight:600;color:var(--muted)}
+.adm-field input,.adm-field select,.adm-field textarea{font:inherit;font-size:13px;color:var(--ink);background:var(--surface);border:1px solid var(--line);border-radius:7px;padding:8px 10px;min-inline-size:150px;min-block-size:36px}
+.adm-field textarea{inline-size:100%}
+/* tables and cards */
+.adm-table{inline-size:100%;border-collapse:collapse;background:var(--surface);border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.adm-table th,.adm-table td{padding:10px 12px;text-align:start;border-block-end:1px solid var(--line);vertical-align:top;font-size:13px}
+.adm-table thead th{background:var(--soft);font-size:11px;letter-spacing:.04em;color:var(--muted)}
+.adm-table tbody th{font-weight:400}
+.adm-table tr.active{background:var(--peach)}
+.adm-table a{text-decoration:none}
+.adm-pill{font-size:11px;border:1px solid var(--line);border-radius:20px;padding:2px 9px;background:var(--soft);white-space:nowrap}
+.adm-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:16px}
+.adm-card{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:18px}
+.adm-card h2{font-size:15px;margin:0 0 12px;font-weight:700;letter-spacing:0}
+.adm-big{font-size:34px;font-weight:600;line-height:1.2;margin:4px 0}
+.adm-big small{display:inline;font-size:13px;font-weight:400}
+.adm-def{margin:12px 0 0;font-size:11px;color:var(--muted)}
+.adm-bar{display:inline-block;block-size:8px;border-radius:4px;background:var(--accent);min-inline-size:2px;margin-inline-end:8px;vertical-align:middle;transition:inline-size var(--usam-motion-duration-chart-draw) var(--usam-motion-easing-standard)}
+.adm-dl{display:grid;grid-template-columns:auto 1fr;gap:8px 18px;margin:0}
+.adm-dl dt{color:var(--muted)}.adm-dl dd{margin:0}
+.adm-split{display:grid;grid-template-columns:1fr;gap:16px}
+.adm-split.has-detail{grid-template-columns:minmax(0,1.3fr) minmax(300px,1fr)}
+.adm-detail{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:18px;align-self:start}
+.adm-brief{background:var(--soft);border-radius:8px;padding:12px;margin-block:12px}
+.adm-brief pre{white-space:pre-wrap;font-size:11px;margin:6px 0 0}
+.adm-brief ul{margin:6px 0 0;padding-inline-start:18px}
+.adm-pager{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-block-start:12px;font-size:12px;color:var(--muted)}
+.adm-updated,.adm-foot,.adm-note{font-size:11px;color:var(--muted)}
+/* states */
+.adm-skel{display:grid;gap:12px;padding:8px 0}
+.adm-skel i{display:block;block-size:16px;border-radius:6px;background:linear-gradient(90deg,var(--soft),var(--line),var(--soft));background-size:200% 100%;animation:adm-shimmer 1.4s linear infinite}
+@keyframes adm-shimmer{to{background-position:-200% 0}}
+.adm-empty{border:1px dashed var(--line);border-radius:12px;padding:36px;text-align:center;background:var(--surface)}
+.adm-empty p{color:var(--muted);margin:8px 0 0}
+.adm-notice{border:1px solid var(--line);border-radius:10px;padding:12px 14px;margin-block-end:14px;background:var(--surface);display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.adm-notice p{margin:0;flex:1 1 200px}
+.adm-notice.error{border-color:#b42318;background:#fef3f2;color:#7a271a}
+.adm-notice.warn{border-color:#f5c26b;background:#fffaeb;color:#7a2e0e}
+[data-theme=dark] .adm-notice.error{background:#3b1512;color:#fecdca}[data-theme=dark] .adm-notice.warn{background:#3a2a0e;color:#fde7b0}
+.adm-fail{color:#b42318;font-weight:600}[data-theme=dark] .adm-fail{color:#fda29b}
+.adm-ok{color:#067647;font-weight:600}
+/* sign-in */
+.adm-signin{inline-size:min(420px,100%);background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:26px;display:grid;gap:14px}
+.adm-signin h1{font-size:24px}
+.adm-signin form{display:grid;gap:12px}
+.adm-signin-brand{display:flex;align-items:center;gap:10px}
+.adm-signin-brand .adm-btn{margin-inline-start:auto}
+.adm-mark{inline-size:28px;block-size:28px;color:var(--accent)}
+/* command palette */
+.adm-scrim-dialog{position:fixed;inset:0;background:#15201280;backdrop-filter:blur(4px);z-index:100;display:flex;justify-content:center;align-items:flex-start;padding:12vh 16px}
+.adm-palette{inline-size:min(560px,100%);background:var(--surface);border:1px solid var(--line);border-radius:14px;box-shadow:0 20px 80px #0004;overflow:hidden;animation:adm-in var(--usam-motion-duration-dialog) var(--usam-motion-easing-drawer)}
+.adm-palette input{inline-size:100%;border:0;border-block-end:1px solid var(--line);background:transparent;color:var(--ink);padding:16px 18px;font:inherit;font-size:15px;outline:none}
+.adm-palette ul{list-style:none;margin:0;padding:6px;max-block-size:320px;overflow:auto}
+.adm-palette li{padding:10px 12px;border-radius:8px;cursor:pointer}
+.adm-palette li.on{background:var(--peach);color:var(--accent-deep)}
+.adm-palette li.adm-none{color:var(--muted);cursor:default}
+.adm-hint{margin:0;padding:8px 14px;font-size:11px;color:var(--muted);border-block-start:1px solid var(--line)}
+.adm-scrim{position:fixed;inset:0;background:#15201266;border:0;z-index:40}
+/* under 1024 px the sidebar is a sheet that slides in from the start side (mirrors in Arabic) */
+@media(max-width:1023px){
+ .adm-only-wide{display:none}.adm-only-narrow{display:inline-flex}
+ .adm-side{position:fixed;inset-block:0;inset-inline-start:0;z-index:50;inline-size:260px!important;transform:translateX(-100%);transition:transform var(--usam-motion-duration-sidebar) var(--usam-motion-easing-drawer);box-shadow:var(--shadow)}
+ [dir=rtl] .adm-side{transform:translateX(100%)}
+ .adm.sheet-open .adm-side{transform:none}
+ .adm.is-collapsed .adm-label{display:inline}
+ .adm-split.has-detail{grid-template-columns:1fr}
+ .adm-top{padding:8px 12px}#adm-main{padding:16px 14px 40px}
+ .adm-palette-btn kbd{display:none}
+ /* the label stays for screen readers (the button would have no name), only out of sight */
+ .adm-label-wide{position:absolute;inline-size:1px;block-size:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+}
+/* leads table (FLW-ADM-03): sticky header inside its own scroll box, row menu, column list */
+.adm-tablewrap{max-block-size:68vh;overflow:auto;border:1px solid var(--line);border-radius:10px;background:var(--surface)}
+.adm-tablewrap .adm-table{border:0;border-radius:0;overflow:visible}
+.adm-tablewrap thead th{position:sticky;inset-block-start:0;z-index:2;background:var(--soft)}
+.adm-tablewrap:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.adm-toolbar{display:flex;justify-content:flex-end;margin-block-end:8px}
+.adm-popwrap{position:relative;display:inline-block}
+.adm-pop{position:absolute;inset-inline-end:0;inset-block-start:calc(100% + 4px);z-index:20;background:var(--surface);border:1px solid var(--line);border-radius:10px;box-shadow:var(--shadow);padding:10px;display:grid;gap:8px;min-inline-size:180px;animation:adm-in var(--usam-motion-duration-dialog) var(--usam-motion-easing-standard)}
+.adm-pop label{display:flex;gap:8px;align-items:center;font-size:13px}
+.adm-actcell{inline-size:56px;text-align:end}
+.adm-linkbtn svg{vertical-align:middle}
+.adm-emptyrow td{padding:0}
+/* KPI cards and role matrix */
+.adm-kpi-head{display:flex;justify-content:space-between;align-items:start;gap:8px}
+.adm-chart{margin-block:8px;direction:ltr}
+.adm-matrix{margin-block-start:28px}
+.adm-matrix h2{font-size:16px;margin:0 0 10px}
+.adm-yes{color:#067647;font-weight:700}.adm-no{color:var(--muted)}
+@media(prefers-reduced-motion:reduce){.adm-pop{animation:none}}
+/* FLW-ADM-04: detail drawer (slides from the end side on the kit drawer curve), timeline, engine and audit rows */
+.adm-drawer-wrap{position:fixed;inset:0;z-index:60;display:flex;justify-content:flex-end}
+.adm-drawer-backdrop{position:absolute;inset:0;background:#0006;animation:adm-dim var(--usam-motion-duration-dialog) var(--usam-motion-easing-standard)}
+.adm-drawer{position:relative;inline-size:min(440px,100%);block-size:100%;overflow:auto;background:var(--surface);border-inline-start:1px solid var(--line);box-shadow:var(--shadow);padding:18px 20px;animation:adm-slide var(--usam-motion-duration-sidebar) var(--usam-motion-easing-drawer)}
+.adm-drawer-head{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-block-end:14px}.adm-drawer-head h2{margin:0;font-size:18px}
+@keyframes adm-slide{from{transform:translateX(var(--usam-motion-distance-slide));opacity:0}to{transform:none;opacity:1}}
+[dir=rtl] .adm-drawer{animation-name:adm-slide-rtl}
+@keyframes adm-slide-rtl{from{transform:translateX(calc(-1 * var(--usam-motion-distance-slide)));opacity:0}to{transform:none;opacity:1}}
+@keyframes adm-dim{from{opacity:0}to{opacity:1}}
+.adm-timeline{list-style:none;margin:0;padding:0;border-inline-start:2px solid var(--line)}
+.adm-timeline li{position:relative;padding:8px 0 12px;padding-inline-start:18px}
+.adm-timeline li::before{content:"";position:absolute;inset-inline-start:-6px;inset-block-start:14px;inline-size:10px;block-size:10px;border-radius:50%;background:var(--accent)}
+.adm-timeline small{display:block;color:var(--muted)}
+.adm-rowbtn{all:unset;cursor:pointer;display:block}.adm-rowbtn:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:4px}
+.adm-err{color:#b42318;font-weight:600}
+.adm-plain{list-style:none;margin:0;padding:0}.adm-off{color:var(--muted)}.adm-disabled{background:var(--soft);color:var(--muted)}.adm-mfa{margin-block-start:16px}
+/* reduced motion: the skeleton shimmer and the entrance animations stop (kept last so it wins) */
+@media(prefers-reduced-motion:reduce){.adm-skel i{animation:none;background:var(--soft)}#adm-main,.adm-menu,.adm-palette,.adm-drawer,.adm-drawer-backdrop{animation:none}}
+@media(max-width:480px){.adm-user .adm-btn{max-inline-size:120px;overflow:hidden;text-overflow:ellipsis}.adm-env{font-size:9px;letter-spacing:.04em;padding:2px 5px}}
+/* pipeline lanes (FLW-UI-02): one lane per lead status, same rows as the table. CSS only; times from the kit tokens
+   (about 0 under reduced motion, and the animations are also switched off below). Text sits on --surface cards or in
+   --ink on --soft, never --muted on --soft, so contrast holds in light and dark. */
+.adm-viewtoggle{display:inline-flex;border:1px solid var(--line);border-radius:10px;overflow:hidden;margin-inline-end:auto}
+.adm-viewtoggle button{border:0;background:var(--surface);color:var(--ink);padding:7px 14px;font:inherit;font-size:13px;cursor:pointer}
+.adm-viewtoggle button+button{border-inline-start:1px solid var(--line)}
+.adm-viewtoggle button[aria-pressed="true"]{background:var(--action);color:#fff}
+.adm-viewtoggle button:focus-visible{outline:2px solid var(--focus);outline-offset:-2px}
+.adm-toolbar.has-toggle{justify-content:space-between;align-items:center;gap:12px}
+.adm-split>div{min-inline-size:0}
+.adm-lanes{display:flex;gap:12px;overflow-x:auto;padding-block-end:8px;align-items:flex-start}
+.adm-lanes:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+.adm-lane{flex:0 0 232px;background:var(--soft);border:1px solid var(--line);border-radius:12px;padding:10px;color:var(--ink)}
+.adm-lane h3{display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:13px;margin:0 0 10px;color:var(--ink)}
+.adm-lane h3 b{min-inline-size:22px;text-align:center;border-radius:20px;padding:1px 7px;background:var(--surface);border:1px solid var(--line);font-size:12px}
+.adm-lane ul{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+.adm-lane-empty{font-size:12px;margin:0;padding:6px 2px;color:var(--ink)}
+.adm-card-lead{display:block;background:var(--surface);color:var(--ink);border:1px solid var(--line);border-radius:10px;padding:9px 10px;text-decoration:none;font-size:13px;animation:adm-lane-in var(--usam-motion-duration-page-fade) var(--usam-motion-easing-standard) backwards;transition:transform var(--usam-motion-duration-hover) var(--usam-motion-easing-standard),border-color var(--usam-motion-duration-hover) var(--usam-motion-easing-standard)}
+.adm-card-lead:hover{transform:translateY(-2px);border-color:var(--action)}
+.adm-card-lead:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+.adm-card-lead.active{border-color:var(--action);box-shadow:0 0 0 1px var(--action)}
+.adm-card-lead strong{display:block;overflow-wrap:anywhere}
+.adm-card-lead small{margin-block-start:3px}
+@keyframes adm-lane-in{from{opacity:0;transform:translateY(var(--usam-motion-distance-rise))}to{opacity:1;transform:none}}
+@media(prefers-reduced-motion:reduce){.adm-card-lead{animation:none;transition:none}.adm-card-lead:hover{transform:none}}

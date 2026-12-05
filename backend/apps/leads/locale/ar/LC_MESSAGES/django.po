@@ -1,0 +1,89 @@
+# Arabic text for the Flowly leads admin (FLW-ADM-10 bulk action confirm page).
+# The Arabic wording needs a native reader before it goes live.
+msgid ""
+msgstr ""
+"Project-Id-Version: flowly-leads\n"
+"Language: ar\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=6; plural=n==0 ? 0 : n==1 ? 1 : n==2 ? 2 : n%100>=3 && n%100<=10 ? 3 : n%100>=11 && n%100<=99 ? 4 : 5;\n"
+
+msgid "Pending review"
+msgstr "بانتظار المراجعة"
+
+msgid "In review"
+msgstr "قيد المراجعة"
+
+msgid "Needs information"
+msgstr "يحتاج إلى معلومات"
+
+msgid "Proposal preparing"
+msgstr "إعداد العرض"
+
+msgid "Proposal sent"
+msgstr "تم إرسال العرض"
+
+msgid "Confirmed"
+msgstr "مؤكد"
+
+msgid "Completed"
+msgstr "مكتمل"
+
+msgid "Declined"
+msgstr "مرفوض"
+
+msgid "Canceled"
+msgstr "ملغى"
+
+msgid "selected rows"
+msgstr "الصفوف المحددة"
+
+msgid "all matching the filters"
+msgstr "كل ما يطابق عوامل التصفية"
+
+msgid "Export selected as CSV"
+msgstr "تصدير المحدد بصيغة CSV"
+
+msgid "Export as CSV"
+msgstr "تصدير بصيغة CSV"
+
+msgid "Mark as in review"
+msgstr "تعيين كقيد المراجعة"
+
+msgid "Mark as confirmed"
+msgstr "تعيين كمؤكد"
+
+msgid "Mark as declined"
+msgstr "تعيين كمرفوض"
+
+msgid "The selection changed or this preview expired. Nothing was changed. Check the rows below and confirm again."
+msgstr "تغيّر التحديد أو انتهت صلاحية هذه المعاينة. لم يتغير شيء. راجع الصفوف أدناه ثم أكّد مرة أخرى."
+
+msgid "Rows"
+msgstr "الصفوف"
+
+msgid "Scope"
+msgstr "النطاق"
+
+msgid "Reference"
+msgstr "المرجع"
+
+msgid "Stage"
+msgstr "المرحلة"
+
+#, python-format
+msgid "Showing the first %(shown)s."
+msgstr "يتم عرض أول %(shown)s."
+
+msgid "Confirm"
+msgstr "تأكيد"
+
+msgid "Cancel"
+msgstr "إلغاء"
+
+msgid "No rows match. There is nothing to change."
+msgstr "لا توجد صفوف مطابقة. لا يوجد شيء لتغييره."
+
+msgid "Back to the list"
+msgstr "العودة إلى القائمة"

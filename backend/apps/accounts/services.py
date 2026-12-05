@@ -18,6 +18,8 @@ from rest_framework_simplejwt.tokens import RefreshToken
 
 from apps.core.utils import send_template_email
 
+from . import session_cookie, session_limits
+
 logger = logging.getLogger(__name__)
 User = get_user_model()
 
@@ -27,8 +29,17 @@ GOOGLE_TOKENINFO_URL = "https://oauth2.googleapis.com/tokeninfo"
 STATE_SALT = "flowly.google.oauth.state"
 
 
-def issue_tokens(user):
+def issue_tokens(user, mfa=False, team_session=False):
+    """A token pair. `mfa=True` puts an "mfa" claim in the refresh token (and so in every access token made from it):
+    the person proved a second factor at sign-in. Refresh keeps the claim when it rotates the token.
+    `team_session=True` (owner, staff, viewer: the cookie sign-in) adds `auth_time` and `sid`, which carry the idle
+    and the 8-hour limits (apps/accounts/session_limits.py); customers get neither."""
     refresh = RefreshToken.for_user(user)
+    if mfa:
+        refresh["mfa"] = True
+    if team_session:
+        for name, value in session_limits.new_session_claims().items():
+            refresh[name] = value
     return {"access": str(refresh.access_token), "refresh": str(refresh)}
 
 
@@ -152,16 +163,91 @@ def _google_claims(code=None, id_token=None, redirect_uri=None):
     return claims
 
 
+def _blacklist_outstanding(user):
+    """Blacklist each refresh token of `user` not blacklisted yet (like revoke_staff_tokens). Returns the count."""
+    from rest_framework_simplejwt.token_blacklist.models import BlacklistedToken, OutstandingToken
+
+    pending = OutstandingToken.objects.filter(user=user, blacklistedtoken__isnull=True)
+    return len(BlacklistedToken.objects.bulk_create([BlacklistedToken(token=t) for t in pending]))
+
+
+PASSWORD_CHANGE_VIA = {
+    "api_reset": "Password reset (API): every earlier sign-in ended (SR-02)",
+    "page_reset": "Password reset (emailed page): every earlier sign-in ended (SR-02)",
+    "change": "Password changed while signed in: every earlier sign-in ended (SR-02)",
+    "email_verified": "Email address verified: every sign-in made before the click ended (SR-03, decision A)",
+    "admin": "Password set in the Django admin: every earlier sign-in ended (SR-02)",
+}
+
+
+def end_sign_ins_after_password_change(user, via, actor=None):
+    """SR-02: a new password signs out every device. Call it right after the new password is saved: every
+    outstanding refresh token is blacklisted and every access token issued before this second is refused (the
+    `tokens_valid_after` cut-off from SR-01). Django sessions end on their own, because they are tied to the password
+    hash. Nothing new is handed out here: the person signs in again with the new password.
+    Fail closed: the audit entry (counts only) is written in the same transaction as the revocation."""
+    from apps.audit import service as audit
+
+    with transaction.atomic():
+        revoked = _blacklist_outstanding(user)
+        session_cookie.revoke_access_before(user)
+        audit.record(
+            audit.A.TOKENS_REVOKED,
+            actor=actor or user,  # `actor`: who changed it (an owner in the admin); default: the person themselves
+            target=user,
+            after={"revoked": revoked, "via": via},
+            reason=PASSWORD_CHANGE_VIA[via],
+            sensitive=True,
+        )
+    logger.info("Password change ended earlier sign-ins of user %s (%s revoked)", user.pk, revoked)
+    return revoked
+
+
+def end_unverified_access(user):
+    """SR-01: before Google is linked to an account whose email was never verified, end everything the person who
+    made it may hold: the password (made unusable), every outstanding refresh token (blacklisted, like the
+    revoke_staff_tokens command), and every access token issued before now (the cut-off is stored on the user row by
+    session_cookie.revoke_access_before and checked by CookieJWTAuthentication). Django admin sessions end too,
+    because a session is bound to the password hash.
+    Fail closed: the audit entry is written in the same transaction, so no entry means nothing changed.
+    No notice email is sent: there is no account-notice mail template yet (only verify and reset mails exist)."""
+    from apps.audit import service as audit
+
+    with transaction.atomic():
+        revoked = _blacklist_outstanding(user)
+        had_login = user.has_usable_password()
+        user.set_unusable_password()
+        user.save(update_fields=["password"])
+        session_cookie.revoke_access_before(user)
+        audit.record(
+            audit.A.TOKENS_REVOKED,
+            target=user,
+            # counts and flags only: never an email, a token or a hash (keys with "pass" or "token" are redacted
+            # by the audit log anyway, so these names avoid those words)
+            after={"revoked": revoked, "login_disabled": had_login, "via": "google_link_unverified"},
+            reason="Google sign-in proved the email of an unverified account: earlier sign-ins ended (SR-01)",
+            sensitive=True,
+        )
+    logger.info("Google link ended earlier sign-ins of unverified user %s (%s revoked)", user.pk, revoked)
+
+
 @transaction.atomic
 def google_sign_in(code=None, id_token=None, redirect_uri=None):
     claims = _google_claims(code=code, id_token=id_token, redirect_uri=redirect_uri)
     email = claims["email"].lower()
     uid = claims["sub"]
     social = SocialAccount.objects.filter(provider="google", uid=uid).select_related("user").first()
+    takeover_guard = False
     if social:
         user = social.user
     else:
         user = User.objects.filter(email__iexact=email).first()
+        # SR-01: an existing account whose email was never verified may have been made by someone else with this
+        # address. Google has just proven who owns the address, so whatever that someone set up must stop working.
+        # Team accounts are made by the owner in the admin (no self-service sign-up), so they keep today's behaviour.
+        takeover_guard = bool(
+            user is not None and not is_email_verified(user) and not session_cookie.is_staff_session(user)
+        )
         if user is None:
             user = User.objects.create_user(
                 email=email,
@@ -175,6 +261,8 @@ def google_sign_in(code=None, id_token=None, redirect_uri=None):
         SocialAccount.objects.create(user=user, provider="google", uid=uid, extra_data=claims)
     if user.is_deleted or not user.is_active:
         raise GoogleAuthError("This account is disabled.")
+    if takeover_guard:
+        end_unverified_access(user)
     address, _ = EmailAddress.objects.get_or_create(
         user=user, email=user.email, defaults={"primary": True, "verified": True}
     )

@@ -17,6 +17,7 @@ from rest_framework.renderers import JSONRenderer
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from apps.audit import service as audit
 from apps.core.exceptions import legacy_exception_handler
 from apps.core.permissions import READ_ROLES, TEAM_ROLES, has_role
 
@@ -99,7 +100,19 @@ class HealthView(LegacyAPIView):
                 cursor.fetchone()
         except DatabaseError:
             return Response({"status": "degraded", "service": "flowly-web", "storage": "unavailable"}, status=503)
-        return Response({"status": "ok", "service": "flowly-web", "storage": "ok"})
+        # sharedAdminToken tells /team whether to show the shared-key field. A boolean only, never the key.
+        return Response(
+            {
+                "status": "ok",
+                "service": "flowly-web",
+                "storage": "ok",
+                "sharedAdminToken": bool(
+                    settings.ALLOW_SHARED_ADMIN_TOKEN
+                    and not settings.REQUIRE_STAFF_MFA
+                    and len(settings.ADMIN_TOKEN or "") >= 32
+                ),
+            }
+        )
 
 
 class RequestsView(LegacyAPIView):
@@ -134,6 +147,8 @@ class AvailabilityView(LegacyAPIView):
         responses=OpenApiTypes.OBJECT,
     )
     def get(self, request):
+        if request.query_params.get("calendar"):  # the open days, for the booking calendar (no date needed)
+            return Response(intake.calendar())
         try:
             return Response(intake.availability(request.query_params.get("date", "")))
         except intake.IntakeError as exc:
@@ -196,6 +211,7 @@ class TeamLegacyView(LegacyAPIView):
         if not request.user or not request.user.is_authenticated:
             return self.error(401, "Unauthorized")
         if not has_role(request.user, roles):
+            audit.record_denied(request, self, 403)
             return self.error(403, "Forbidden")
         return None
 
