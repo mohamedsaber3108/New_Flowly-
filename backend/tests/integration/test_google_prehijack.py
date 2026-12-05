@@ -106,8 +106,8 @@ def test_the_old_session_cannot_see_the_victims_requests(api, attacker_account, 
     assert old.status_code == 401
     assert payload["organization"] not in old.content.decode()
     # the victim's own new session sees the request
-    new_access = google_sign_in(api).json()["data"]["access"]
-    mine = api.get(f"{V1}/requests/mine/", HTTP_AUTHORIZATION=f"Bearer {new_access}")
+    assert google_sign_in(api).status_code == 200  # PR 41: the new token is in the cookie the client keeps
+    mine = api.get(f"{V1}/requests/mine/")
     assert mine.status_code == 200 and mine.json()["data"]["count"] == 1
 
 
@@ -134,9 +134,9 @@ def test_tokens_from_the_google_sign_in_itself_work_right_after_the_cut_off(api,
     assert r.status_code == 200
     attacker_account.refresh_from_db()
     cutoff = attacker_account.tokens_valid_after.timestamp()
-    new_access = AccessToken(r.json()["data"]["access"])
+    new_access = AccessToken(r.cookies[session_cookie.CUSTOMER_ACCESS_COOKIE].value)  # PR 41: cookie, not body
     assert new_access["iat"] >= cutoff  # issued in the same second or later
-    assert api.get(f"{V1}/users/me/", HTTP_AUTHORIZATION=f"Bearer {new_access}").status_code == 200
+    assert api.get(f"{V1}/users/me/").status_code == 200  # the client sends that cookie back
 
 
 def test_same_second_edge_of_the_cut_off(attacker_account):

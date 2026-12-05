@@ -154,6 +154,7 @@ class CookieJWTAuthentication(JWTAuthentication):
             token = self.get_validated_token(raw)
             enforce_csrf(request)
             user = self.get_user(token)
+            ensure_not_revoked(user, token)  # SR-01/02: a reset or verify ends staff cookies issued before it
             if is_staff_session(user):  # FL-22b: idle and 8-hour limits; a cookie without session claims is refused
                 session_limits.check(token.payload)
             return user, token

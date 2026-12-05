@@ -81,8 +81,10 @@ def test_customer_reset_signs_out_other_devices_and_a_new_sign_in_works(api):
     assert login(api, customer, PASSWORD).status_code == 401  # the old password is gone
     r = login(api, customer)
     assert r.status_code == 200
-    assert api.get(f"{V1}/users/me/", **bearer(r.json()["data"]["access"])).status_code == 200
-    assert refreshed(api, r.json()["data"]["refresh"]) == 200
+    assert "access" not in r.json()["data"] and "refresh" not in r.json()["data"]  # PR 41: cookies, not the body
+    assert api.get(f"{V1}/users/me/").status_code == 200  # the client sends the sign-in cookie back
+    new_refresh = r.cookies[session_cookie.CUSTOMER_REFRESH_COOKIE].value
+    assert refreshed(api, new_refresh) == 200
 
 
 def test_team_reset_signs_out_the_cookie_session_and_the_team_routes(api):

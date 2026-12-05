@@ -111,7 +111,8 @@ def test_a_sign_in_after_verifying_works(api):
     assert api.get(link, HTTP_ACCEPT="application/json").status_code == 200
     r = api.post(f"{V1}/auth/login/", {"email": SIGNUP["email"], "password": PASSWORD}, format="json")
     assert r.status_code == 200
-    assert api.get(ME, HTTP_AUTHORIZATION=f"Bearer {r.json()['data']['access']}").status_code == 200
+    assert "access" not in r.json()["data"]  # PR 41: the token rides in the cookie, not the body
+    assert api.get(ME).status_code == 200  # the test client sends the sign-in cookie back
     account.refresh_from_db()
     assert account.has_usable_password()  # normal sign-up keeps the password the person chose
 

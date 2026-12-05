@@ -116,7 +116,7 @@ def reconnect_receivers():
         (request_status_changed, engine_signals.UID_STATUS_CHANGED, engine_signals.publish_request_status_changed),
     ):
         signal.disconnect(dispatch_uid=uid)
-        signal.connect(func, dispatch_uid=uid)
+        signal.connect(func, dispatch_uid=uid, weak=False)  # strong, like apps/engines/signals.py
 
 
 def test_starting_the_engines_twice_for_real_gives_one_handler_one_receiver_and_one_mail(
@@ -267,16 +267,6 @@ def test_receivers_and_handlers_are_still_in_place_after_the_restart_tests():
     request_status_changed._live_receivers(None)
     assert engine_signals.receivers_connected()
     assert all(r["health"]["last_error"] is None for r in engines_route().values())
-
-
-def test_a_reload_then_garbage_collection_is_repaired_by_the_fixture(restart_state):
-    """The exact failure seen in CI: after a reload and a garbage collection, the old receiver is dead."""
-    import gc
-
-    importlib.reload(engine_signals)
-    gc.collect()
-    request_created._live_receivers(None)
-    assert not engine_signals.receivers_connected()  # the bug the fixture repairs (the engine check is not weakened)
 
 
 def test_after_the_repair_the_receivers_survive_garbage_collection():
