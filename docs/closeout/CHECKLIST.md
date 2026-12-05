@@ -3,20 +3,20 @@
 | Item | Value | Evidence |
 |---|---|---|
 | Date | 2026-12-05 | |
-| Live sha | `5defb70` (full `5defb709a431ff4155af69b919a3c1b1b8bc5d83`) | Recorded in `.usam-ops/plan/DEPLOY_BATCH.md` ("deployed by the owner 2026-11-27 22:48 UTC") and given by chat-3. **No server read confirms it.** The live site shows no sha until PR 31. |
-| Live health | `https://flowly.usamif.com/health/` gave 200 `{"status":"ok","database":"ok","mail":"console"}` | Public check by chat-3, 2026-12-05 14:06 UTC |
+| Live sha | `2de675c` (full `2de675c8e5846edf413e4d9d893eee044a398797`), branch `flowly/integration`. Before: `5defb70`. | Owner's server output 2026-12-05: `deploy.sh` ended "Deploy OK (2de675c)" after the pnpm fix; local health RESULT 200. The live site shows no sha until PR 31. See "Update 2026-12-05 flowly live" at the end. |
+| Live health | `https://flowly.usamif.com/health/` gave 200 `ok` after the deploy (before: 200 `{"status":"ok","database":"ok","mail":"console"}` at 14:06 UTC) | Public check by chat-3, 2026-12-05, after the deploy |
 | Deploy branch | `origin/flowly/integration`, tip `2de675c` | `deploy/deploy.sh` defaults to `main`; the deploy sheet sets `BRANCH=flowly/integration` |
 | `origin/main` | `055985d` (merge of PR 65, the pass 1 closeout docs). Before that it was `fe3db5d` "docs: live on flowly.usamif.com". It is 2 commits ahead (both docs/closeout) and 142 behind integration. | `git rev-list --left-right --count origin/main...origin/flowly/integration` = `2 142` (pass 2, 2026-12-05) |
 
 **How to read "Merged to main".** No PR was ever merged into `main`. All 30 merged PRs went into `origin/flowly/integration`. In this file the column "Merged to main" is judged against `origin/flowly/integration`. See REMAINING.md item P1-1 (drift owner decision).
 
-**Marks.** ✅ has evidence in Notes. ❌ means not built, not merged or not deployed. ❓ means unclear, with the reason. "Deployed" is ✅ only when the merge sha is an ancestor of live `5defb70`. "Verified live" is ✅ only when chat-3 or the owner ran a check that proves the feature. The only live checks on record are: `/health/` 200 and 4 public pages (`/`, `/services`, `/ar`, `/team`) 200 after the 2026-11-27 22:48 deploy (owner's deploy record), and the `/health/` 200 of 2026-12-05 14:06 (chat-3).
+**Marks.** ✅ has evidence in Notes. ❌ means not built, not merged or not deployed. ❓ means unclear, with the reason. "Deployed" is ✅ only when the merge sha is an ancestor of live `2de675c8e5846edf413e4d9d893eee044a398797` (PRs 1 to 30). "Verified live" is ✅ only when chat-3 or the owner ran a check that proves the feature. Live checks on record: `/health/` 200 and 4 public pages after the 2026-11-27 deploy (owner's record); after the 2026-12-05 deploy of `2de675c`: `/health/` 200 ok, `/`, `/admin`, `/team` and `/brand/usam-logo.png` 200, `/api/v1/admin/engines/` 401 signed out (chat-3), and the logs show the 5 engines ready (owner's server output). The admin UI behaviour and the fonts are not checked: they stay ❓ until an owner browser check.
 
-**Tally (79 rows in the tables below, recounted in pass 2; pass 1 said 74 but the tables held 73, and pass 2 added 6 grouped rows).** ✅ deployed and verified: 1. ❌ (not built, not merged or not deployed): 48. ❓ (deployed but not verified, or owner decision): 30.
+**Tally (79 rows, after the 2026-12-05 deploy).** ✅ deployed and verified: 4 (core site, logo, `/admin` served, engine registry). ❌ (not built, not merged): 41. ❓ (deployed but not verified, or owner decision): 34.
 
 "New" in Feature means requested since 2026-11-27 (orders 018 and 019).
 
-## 1. Live (PRs 1 to 23, inside 5defb70)
+## 1. Live (PRs 1 to 23, inside 5defb70 and now 2de675c)
 
 | Feature | Requested | Built | Merged to main | Deployed | Verified live | Notes |
 |---|---|---|---|---|---|---|
@@ -36,19 +36,19 @@
 | Staff UI language | ✅ | ✅ | ✅ #18 `e72c9b8` | ✅ | ❓ | No live check on record. |
 | Dependency bumps (Pillow, cryptography, zod 4) | ✅ | ✅ | ✅ #19 `5defb70`, #23 `66a94e4` | ✅ | ❓ | Health 200 after deploy; no version read on the server. |
 
-## 2. Merged into integration, not live (PRs 24 to 30). All New.
+## 2. Merged into integration, live since 2026-12-05 (PRs 24 to 30). All New.
 
-Each merge sha is not an ancestor of `5defb70`, so Deployed is ❌. No migrations. Tests on record are partial local runs (3 argon2 host failures, no Postgres, no full build); PRs 24 to 27 in `ci/LOCAL-CI-PR24-27.md`, 28 to 30 in `ci/LOCAL-CI-PR28-30.md`. No test record on the merged result `2de675c`. GitHub CI 6/6 green on #28, #29, #30 heads per the Lead (not re-read).
+Each merge sha is an ancestor of `2de675c`, so Deployed is ✅ (deploy.sh "Deploy OK (2de675c)"). No migrations (migrate had nothing to apply). Tests on record are partial local runs (3 argon2 host failures, no Postgres, no full build); PRs 24 to 27 in `ci/LOCAL-CI-PR24-27.md`, 28 to 30 in `ci/LOCAL-CI-PR28-30.md`. GitHub CI 6/6 green on #28, #29, #30 heads per the Lead (not re-read).
 
 | Feature | Requested | Built | Merged to main | Deployed | Verified live | Notes |
 |---|---|---|---|---|---|---|
-| Django admin theme (brand colours, light/dark, Arabic RTL) | ✅ | ✅ | ✅ #24 `f3150a3` | ❌ | ❌ | Unfold 0.70 not tried (0.62 used). |
-| Browser Back fix (`/services?group=`, wizard) | ✅ | ✅ | ✅ #25 `b1220d8` | ❌ | ❌ | `e2e/back.mjs` 16/16 locally. Owner's bug (FUX-01). |
-| USAM logo, motion tokens, Inter Tight and Readex Pro fonts | ✅ | ✅ | ✅ #26 `708324e` | ❌ | ❌ | Adds 2 `@fontsource` packages. Frozen install not run. |
-| Read-only staff API `/api/v1/admin/*` | ✅ | ✅ | ✅ #27 `7ad3717` | ❌ | ❌ | Tests 881 passed, 3 argon2 failed. |
-| Web admin at `/admin`; `/team` redirects | ✅ | ✅ | ✅ #28 `ecb591d` | ❌ | ❌ | Gate: live `ADMIN_URL` must not be `admin/` or empty. |
-| Engine registry and event bus | ✅ | ✅ | ✅ #29 `f46d712` | ❌ | ❌ | New app `apps.engines`. |
-| Notifications and permissions engines; mail goes through the bus | ✅ | ✅ | ✅ #30 `2de675c` | ❌ | ❌ | Risk: mail depends on engines starting. Check a receipt after deploy. |
+| Django admin theme (brand colours, light/dark, Arabic RTL) | ✅ | ✅ | ✅ #24 `f3150a3` | ✅ | ❓ | Owner browser check of the Django admin look. Unfold 0.70 not tried (0.62 used). |
+| Browser Back fix (`/services?group=`, wizard) | ✅ | ✅ | ✅ #25 `b1220d8` | ✅ | ❓ | Owner browser check. `e2e/back.mjs` 16/16 locally. Owner's bug (FUX-01). |
+| USAM logo, motion tokens, Inter Tight and Readex Pro fonts | ✅ | ✅ | ✅ #26 `708324e` | ✅ | ✅ logo, ❓ fonts | `/brand/usam-logo.png` 200 (chat-3). Fonts need an owner browser check. |
+| Read-only staff API `/api/v1/admin/*` | ✅ | ✅ | ✅ #27 `7ad3717` | ✅ | ❓ | Not checked signed in. Engines path gives 401 signed out (see #29). Tests 881 passed, 3 argon2 failed. |
+| Web admin at `/admin`; `/team` redirects | ✅ | ✅ | ✅ #28 `ecb591d` | ✅ | ✅ page served | `/admin` and `/team` 200 (chat-3). Admin UI behaviour: owner browser check. |
+| Engine registry and event bus | ✅ | ✅ | ✅ #29 `f46d712` | ✅ | ✅ | Logs: 5 engines ready (leads, audit, analytics, notifications, permissions). `/api/v1/admin/engines/` 401 signed out. |
+| Notifications and permissions engines; mail goes through the bus | ✅ | ✅ | ✅ #30 `2de675c` | ✅ | ❓ | Both engines ready in the logs. Mail is not checked: send a test receipt. |
 
 ## 3. Built on a branch with an open PR, not merged (PRs 31 to 64). All New.
 
@@ -185,3 +185,16 @@ Fixed:
 10. REMAINING: the same missing items added with priority (4 owner or blocked rows, 2 not-built rows).
 11. VERIFY step 5.4: the deploy block also takes a second backup and revokes staff tokens (everyone signs in again).
 12. Not changed, noted: the "Merged to main" column means merged to integration (explained under the legend; no PR ever went to main).
+
+## Update 2026-12-05 flowly live
+
+Live moved from `5defb70` to `2de675c` (`flowly/integration`, PRs 24 to 30). Source: the owner's server output and chat-3's public checks.
+
+- Before the deploy: the server tree had 2 mode-only changes (`deploy/build-frontend.sh`, `deploy/publish-frontend.sh`), 0 lines changed. `2de675c` does not touch them.
+- Runtime check: `package.json` gained only `@fontsource/inter-tight` and `@fontsource/readex-pro`. Requirements gained only `jsonschema` in `test.txt`. Node `>=22.13.0`, `pnpm@11.25.0`. MemAvailable 7 GB, disk 14G free.
+- Backup: `/var/backups/flowly/db-2026-12-05-1517.dump` (213332 bytes), `/root/flowly-env-before-2de675c`, `/root/flowly-release-before-2de675c` (28M), `/root/flowly-frontend-before-2de675c` (2.3M).
+- Run 1 of `deploy.sh` fast-forwarded the code to `2de675c` and installed Node 22.23.5, then failed at `pnpm install`: corepack chose pnpm 12.26.0 (the script runs pnpm from outside `frontend/`, so `packageManager` is ignored), error `ERR_PNPM_BAD_PM_VERSION`. Nothing was published, gunicorn was not restarted, the site stayed on the old build.
+- Fix, no code change: `corepack prepare pnpm@11.25.0 --activate` for the `flowly` user, then `deploy.sh` again. Result "Deploy OK (2de675c)". Migrate: nothing to apply. 5 engines ready. Frontend published, gunicorn restarted, `nginx -t` OK. `revoke_staff_tokens`: team accounts 1, tokens revoked 0. Local health RESULT 200.
+- chat-3 public checks: `/health/` 200 ok. `/`, `/admin`, `/team`, `/brand/usam-logo.png` 200. `/api/v1/admin/engines/` 401 signed out.
+- Still ❓ (owner browser check): admin UI behaviour, fonts, Django admin theme, Back fix, a test receipt mail.
+- Open: pnpm script fix (REMAINING P2), main vs integration drift (REMAINING P1-1), leftover by-hand items of the 5defb70 batch.

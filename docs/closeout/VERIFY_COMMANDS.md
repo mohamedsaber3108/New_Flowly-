@@ -2,7 +2,9 @@
 
 Run each block and compare with "Expect". No secret values appear here; only env var names. Server paths and the deploy user come from `DEPLOY_NOW-2de675c-1..3.md` (status folder `usam-ops-status/outputs/flowly/`).
 
-Key shas: live (recorded) `5defb709a431ff4155af69b919a3c1b1b8bc5d83`. Deploy branch tip `2de675c8e5846edf413e4d9d893eee044a398797`. `origin/main` `055985d` (was `fe3db5d` before the closeout docs PR 65).
+**Update 2026-12-05: live is now `2de675c`** (owner's deploy, "Deploy OK (2de675c)"). Sections 2, 3 and 5 below were written for live `5defb70`: read "live" as `2de675c` and expect the "after 2de675c" lines. Section 5 is history, not a to-do. Before a future deploy, run `corepack prepare pnpm@11.25.0 --activate` as the `flowly` user (deploy.sh runs pnpm outside `frontend/`; see REMAINING.md P2).
+
+Key shas: previous live `5defb709a431ff4155af69b919a3c1b1b8bc5d83`. Live and deploy branch tip `2de675c8e5846edf413e4d9d893eee044a398797`. `origin/main` `055985d` (was `fe3db5d` before the closeout docs PR 65).
 
 ## 1. On a laptop
 
@@ -26,7 +28,7 @@ sudo -u flowly git -C /var/www/flowly rev-list --count HEAD..origin/flowly/integ
 sudo -u flowly git -C /var/www/flowly rev-list --count HEAD..origin/main
 ```
 
-Expect: `5defb709a431ff4155af69b919a3c1b1b8bc5d83`; the count to integration is `23`; the count to main is `2` after a fetch (the two closeout docs commits; main has none of the 119 commits of live, so it is behind live). If the first line is not 5defb70, stop: the recorded live sha is wrong and the deploy sheet does not match. Tell chat-3.
+Expect now: `2de675c8e5846edf413e4d9d893eee044a398797`; the count to integration is `0` (unless someone pushed after 2026-12-05); the count to main is `2` or more after a fetch (main is not an ancestor of live in the sense of content: it lacks PRs 1 to 30). If the first line is not 2de675c, tell chat-3. (Before the 2026-12-05 deploy the expected values were `5defb70`, `23`, `2`.)
 
 ## 3. Public checks
 
@@ -40,7 +42,9 @@ curl -s https://flowly.usamif.com/api/health
 curl -s -o /dev/null -w "team %{http_code}\n" https://flowly.usamif.com/team
 ```
 
-Expect today (live 5defb70): `health 200` and body `{"status":"ok","database":"ok","mail":"console"}` (chat-3 read this at 2026-12-05 14:06 UTC); `home 200`; `services 200`; `arabic 200`. `/health/` has no git sha until PR 31 merges.
+Checked after the 2de675c deploy (chat-3, 2026-12-05): `/health/` 200 ok; `/`, `/admin`, `/team`, `/brand/usam-logo.png` 200; `/api/v1/admin/engines/` 401 signed out. Not checked: `/api/health` `sharedAdminToken`, the admin UI, fonts.
+
+Expect on the old live (5defb70): `health 200` and body `{"status":"ok","database":"ok","mail":"console"}` (chat-3 read this at 2026-12-05 14:06 UTC); `home 200`; `services 200`; `arabic 200`. `/health/` has no git sha until PR 31 merges.
 
 Expect after 2de675c is deployed: also `/api/health` shows `"sharedAdminToken": false`; `https://flowly.usamif.com/admin` gives 200 with a title that contains `Flowly`; `/team` redirects to `/admin`; signed out, `https://flowly.usamif.com/api/v1/admin/engines/` and `/api/v1/admin/leads/` both give 401.
 

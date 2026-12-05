@@ -1,6 +1,6 @@
 # Flowly remaining work, 2026-12-05
 
-Nothing here was built by this closeout. Live is `5defb70` (recorded, not confirmed on the server). Deploy branch is `origin/flowly/integration` at `2de675c`. `origin/main` is `055985d` (`fe3db5d` plus the two closeout docs commits). "Merged" is judged against integration (see CHECKLIST.md).
+Nothing here was built by this closeout. Live is `2de675c` (`flowly/integration`, deployed 2026-12-05 by the owner: "Deploy OK (2de675c)", health 200; before that `5defb70`). Deploy branch is `origin/flowly/integration` at `2de675c`. `origin/main` is `055985d` (`fe3db5d` plus the two closeout docs commits). "Merged" is judged against integration (see CHECKLIST.md).
 
 Size: S under 1 hour, M a few hours, L a day or more.
 
@@ -8,8 +8,9 @@ Size: S under 1 hour, M a few hours, L a day or more.
 
 | Item | Kind | Priority | Size | What it needs |
 |---|---|---|---|---|
-| P1-1: integration and main have drifted. Main is 142 commits behind and has none of PRs 1 to 30. `deploy/deploy.sh` defaults to `BRANCH=main`, so a deploy run without `BRANCH=flowly/integration` moves the server back 119 commits. | owner decision | P1 | S | Owner chooses: (a) fast-forward `main` to the deployed line (main is an ancestor, so it is a plain fast-forward) and keep deploying from main; or (b) keep integration as the deploy branch and change the `deploy.sh` default. Recommended: (a), after the 2de675c deploy. |
-| Confirm the live sha on the server | blocked | P1 | S | Owner runs `git -C /var/www/flowly rev-parse HEAD` (VERIFY_COMMANDS.md section 2). Expect `5defb70`. Until then 5defb70 is a record only. |
+| P1-1: integration and main have drifted. Main is 142 commits behind and has none of PRs 1 to 30. `deploy/deploy.sh` defaults to `BRANCH=main`, so a deploy run without `BRANCH=flowly/integration` moves the server back 119 commits. | owner decision | P1 | S | Owner chooses: (a) fast-forward `main` to the deployed line (main is an ancestor, so it is a plain fast-forward) and keep deploying from main; or (b) keep integration as the deploy branch and change the `deploy.sh` default. Recommended: (a), now that 2de675c is deployed. |
+| Browser check of the new live build | owner decision | P2 | S | Owner opens `/admin` signed in (screens, Arabic RTL, light/dark), checks the Inter Tight and Readex Pro fonts, the Django admin look and the Back fix, and sends a test receipt mail. Until then these stay ❓. |
+| P2: `deploy.sh` runs pnpm from outside `frontend/`, so corepack ignores `packageManager` and picks the newest pnpm (12.26.0, `ERR_PNPM_BAD_PM_VERSION` on 2026-12-05). Workaround used: `corepack prepare pnpm@11.25.0 --activate` for the `flowly` user. | not built | P2 | S | Small script fix: call pnpm with `--dir frontend` or run it with `frontend/` as the working directory, or pin it with `COREPACK` settings. Note #59 changes `deploy/*.sh`: do it there or after it. |
 | Left-over by-hand items of the 5defb70 batch: `MFA_ENCRYPTION_KEY` env, `AUDIT_EXPORT_DIR` env, audit grants SQL, audit export cron | owner decision | P1 | S | No file says they were done. Owner checks on the server before the next deploy. |
 | Real mail provider, then email verification | owner decision | P2 | M | Owner picks a provider (paid). Mail is `console` today, so no email is sent. |
 | Payments, wallet, points, packages, prices | owner decision | P3 | L | Owner confirms quote-only (default) or payments. Needs prices for "starting from". |
@@ -26,12 +27,11 @@ Size: S under 1 hour, M a few hours, L a day or more.
 | AI model candidates and GPU (AI-09), model evals (AI-17), token credits (AI-13) | owner decision | P3 | L | Money and a model. Added in pass 2. |
 | Staging and tested rollback (SEC-17), pinned deploy (SEC-21, paused by order 016), manual a11y checks and per-role journeys (TST-12, TST-13, TST-14) | blocked | P2 | L | Staging (OD-09), server access (OD-07), a person. Added in pass 2. |
 
-## 2. Not deployed
+## 2. Status files
 
 | Item | Kind | Priority | Size | What it needs |
 |---|---|---|---|---|
-| PRs 24 to 30 (7 PRs, 23 commits, 50 files, no migration): admin theme, Back fix, logo and fonts, staff API, `/admin`, engines | not deployed | P1 | M | Run `DEPLOY_NOW-2de675c-1..3.md` after the weak points in `DEPLOY_AUDIT_2026-12-04.md` section 5 are fixed: re-check `ADMIN_URL`, free memory and nginx (gates date from 2026-12-02), pass `BRANCH=flowly/integration`, add a test record for the merged `2de675c`. |
-| Fix the status files that name a wrong live sha: `CHANGELOG_SINCE_START.md`, status `PRS.md`, `SUMMARY.md` | not deployed | P3 | S | After the deploy. |
+| Fix the status files that name a wrong live sha: `CHANGELOG_SINCE_START.md`, status `PRS.md`, `SUMMARY.md` | docs | P3 | S | Set live to `2de675c`. |
 
 ## 3. Not merged (34 branches, PRs 31 to 64)
 
