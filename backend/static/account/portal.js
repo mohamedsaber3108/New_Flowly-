@@ -46,6 +46,7 @@
     'Delete your account? You will be signed out and cannot sign in again.': 'هل تريد حذف حسابك؟ سيتم تسجيل خروجك ولن تتمكن من الدخول مرة أخرى.',
     'Role': 'الدور', 'email verified': 'البريد مؤكد', 'email not verified': 'البريد غير مؤكد', 'Your avatar': 'صورتك',
     'Email verified. You can sign in now.': 'تم تأكيد بريدك. يمكنك تسجيل الدخول الآن.',
+    'If you did not create this account, reset your password now': 'إذا لم تنشئ هذا الحساب، أعد تعيين كلمة المرور الآن',
     'That verification link is invalid or expired. Request a new one by signing in.': 'رابط التأكيد غير صالح أو منتهي. سجّل الدخول لطلب رابط جديد.',
     'Google sign-in did not complete. Please try again.': 'لم يكتمل تسجيل الدخول بحساب Google. حاول مرة أخرى.',
     'We sent a new verification link.': 'أرسلنا رابط تأكيد جديدًا.', 'Something went wrong.': 'حدث خطأ ما.',
@@ -55,6 +56,10 @@
     'If an account exists for this email, a reset link was sent.': 'إذا كان هناك حساب بهذا البريد، فقد أرسلنا رابط إعادة التعيين.',
     'Profile updated.': 'تم تحديث الملف.', 'Profile updated. Verify your new email address.': 'تم تحديث الملف. أكّد بريدك الجديد.',
     'Password changed.': 'تم تغيير كلمة المرور.', 'Invalid email or password.': 'البريد أو كلمة المرور غير صحيحة.',
+    'Current password (only to change your email)': 'كلمة المرور الحالية (لتغيير البريد فقط)',
+    'Enter your current password to change your email.': 'أدخل كلمة المرور الحالية لتغيير بريدك.',
+    'Current password is incorrect.': 'كلمة المرور الحالية غير صحيحة.',
+    'Your account has no password. Set one with “Forgot password” first, then change your email.': 'حسابك بلا كلمة مرور. عيّن واحدة من «نسيت كلمة المرور» أولًا، ثم غيّر بريدك.',
     'This account is disabled.': 'هذا الحساب معطّل.', 'Verify your email address before signing in.': 'أكّد بريدك الإلكتروني قبل تسجيل الدخول.',
     'Validation failed.': 'راجع البيانات المدخلة.', 'Too many requests. Please try again later.': 'محاولات كثيرة. حاول لاحقًا.',
     'Verification code': 'رمز التحقق',
@@ -221,7 +226,9 @@
 
   function banner() {
     var q = new URLSearchParams(location.search), out = [];
-    if (q.get('verified') === '1') out.push(h('div', { class: 'msg ok', role: 'status' }, t('Email verified. You can sign in now.')));
+    if (q.get('verified') === '1') out.push(h('div', { class: 'msg ok', role: 'status' }, t('Email verified. You can sign in now.'),
+      ' ', h('span', { class: 'verify-reset' }, t('If you did not create this account, reset your password now') + ': '),
+      h('a', { class: 'link', href: '#forgot' }, t('Forgot your password?'))));
     if (q.get('verified') === '0') out.push(h('div', { class: 'msg err', role: 'alert' }, t('That verification link is invalid or expired. Request a new one by signing in.')));
     if (q.get('error') === 'google') out.push(h('div', { class: 'msg err', role: 'alert' }, t('Google sign-in did not complete. Please try again.')));
     return out;
@@ -353,7 +360,8 @@
       : h('div', { class: 'avatar', 'aria-hidden': 'true' }, (me.first_name || me.email).charAt(0).toUpperCase());
     var profile = form([field('first_name', 'First name', 'text', { value: me.first_name || '' }),
       field('last_name', 'Last name', 'text', { value: me.last_name || '' }),
-      field('email', 'Email', 'email', { value: me.email, required: 'required' })],
+      field('email', 'Email', 'email', { value: me.email, required: 'required' }),
+      field('current_password', 'Current password (only to change your email)', 'password', { autocomplete: 'current-password' })],
       function (d) { return api('/users/me/', { method: 'PATCH', body: d }).then(function (j) { me = j.data; renderNav('profile'); return j.message; }); },
       'Save profile');
     var avatarForm = form([h('label', { for: 'avatar' }, t('Avatar image (JPEG, PNG, WebP, GIF)')), h('input', { id: 'avatar', name: 'avatar', type: 'file', accept: 'image/jpeg,image/png,image/webp,image/gif' })],
