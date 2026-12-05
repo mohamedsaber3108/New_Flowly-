@@ -2,7 +2,7 @@
 
 Run each block and compare with "Expect". No secret values appear here; only env var names. Server paths and the deploy user come from `DEPLOY_NOW-2de675c-1..3.md` (status folder `usam-ops-status/outputs/flowly/`).
 
-Key shas: live (recorded) `5defb709a431ff4155af69b919a3c1b1b8bc5d83`. Deploy branch tip `2de675c8e5846edf413e4d9d893eee044a398797`. `origin/main` `fe3db5d`.
+Key shas: live (recorded) `5defb709a431ff4155af69b919a3c1b1b8bc5d83`. Deploy branch tip `2de675c8e5846edf413e4d9d893eee044a398797`. `origin/main` `055985d` (was `fe3db5d` before the closeout docs PR 65).
 
 ## 1. On a laptop
 
@@ -15,7 +15,7 @@ git branch -r --no-merged origin/flowly/integration
 git merge-base --is-ancestor 5defb70 origin/flowly/integration && echo LIVE_IS_INSIDE_INTEGRATION
 ```
 
-Expect: `fe3db5d`; `2de675c`; `0	142`; a list of 34 branches (`flowly/chore-nginx-admin-limit` ... `flowly/test-frontend-unit`, PRs 31 to 64); `LIVE_IS_INSIDE_INTEGRATION`. If a number differs, someone pushed after 2026-12-05: re-read before you deploy.
+Expect: `055985d`; `2de675c`; `2	142`; a list of 34 `flowly/*` branches (`flowly/chore-nginx-admin-limit` ... `flowly/test-frontend-unit`, PRs 31 to 64), plus `origin/closeout/2026-12-05` and `origin/main`; `LIVE_IS_INSIDE_INTEGRATION`. If a number differs, someone pushed after 2026-12-05: re-read before you deploy.
 
 ## 2. On the server (the deployed sha)
 
@@ -26,7 +26,7 @@ sudo -u flowly git -C /var/www/flowly rev-list --count HEAD..origin/flowly/integ
 sudo -u flowly git -C /var/www/flowly rev-list --count HEAD..origin/main
 ```
 
-Expect: `5defb709a431ff4155af69b919a3c1b1b8bc5d83`; the count to integration is `23`; the count to main is `0` (main is behind live). If the first line is not 5defb70, stop: the recorded live sha is wrong and the deploy sheet does not match. Tell chat-3.
+Expect: `5defb709a431ff4155af69b919a3c1b1b8bc5d83`; the count to integration is `23`; the count to main is `2` after a fetch (the two closeout docs commits; main has none of the 119 commits of live, so it is behind live). If the first line is not 5defb70, stop: the recorded live sha is wrong and the deploy sheet does not match. Tell chat-3.
 
 ## 3. Public checks
 
@@ -90,7 +90,7 @@ sudo -u flowly git -C /var/www/flowly rev-parse HEAD | tee ~/flowly-rollback.txt
 
 Expect: `DUMP OK` with a size above 0; the last line `5defb709a431ff4155af69b919a3c1b1b8bc5d83`. Anything else: stop.
 
-4. Part 2 section 5: the deploy block (one long line in the sheet; copy it from `DEPLOY_NOW-2de675c-2.md`). It sets `BRANCH=flowly/integration`, refuses to run if the branch head is not `2de675c` or live is not an ancestor, and ends with `RESULT 200`.
+4. Part 2 section 5: the deploy block (one long line in the sheet; copy it from `DEPLOY_NOW-2de675c-2.md`). It sets `BRANCH=flowly/integration`, refuses to run if the branch head is not `2de675c` or live is not an ancestor, also takes a second backup and a frontend copy, runs `revoke_staff_tokens` (every staff member signs in again), and ends with `RESULT 200`.
 5. Part 2 sections 6 and 7: logs (count of `Traceback|ERROR` is `0`) and migrations (`0` unapplied; this batch has none).
 6. Part 3 sections 9 and 10: live checks. Section 3 above lists the curl ones.
 

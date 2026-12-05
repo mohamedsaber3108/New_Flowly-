@@ -1,6 +1,6 @@
 # Flowly remaining work, 2026-12-05
 
-Nothing here was built by this closeout. Live is `5defb70` (recorded, not confirmed on the server). Deploy branch is `origin/flowly/integration` at `2de675c`. `origin/main` is `fe3db5d`. "Merged" is judged against integration (see CHECKLIST.md).
+Nothing here was built by this closeout. Live is `5defb70` (recorded, not confirmed on the server). Deploy branch is `origin/flowly/integration` at `2de675c`. `origin/main` is `055985d` (`fe3db5d` plus the two closeout docs commits). "Merged" is judged against integration (see CHECKLIST.md).
 
 Size: S under 1 hour, M a few hours, L a day or more.
 
@@ -21,6 +21,10 @@ Size: S under 1 hour, M a few hours, L a day or more.
 | Extra roles, CMS, customer portal, new shared repos, hosting move | owner decision | P3 | L | Owner decisions (ADM-13, NEW-07, SHC-08, SHC-17). |
 | Claim register: owner and evidence per claim (85 claims in `.usam-ops/plan/CLAIMS.md`) | owner decision | P2 | M | Owner names an owner and proof per claim. |
 | Native Arabic reader review; launch gates (legal review, entity, contacts, retention) | owner decision | P2 | M | Owner names the reader and signs the gates. |
+| Follow-up and campaign emails (ADM-22), WhatsApp or SMS (SHC-11), calendar and CRM providers (NEW-05, NEW-06), referral and ads (NEW-12) | owner decision | P3 | L | Paid services and consent. Added in pass 2. |
+| Case studies (NEW-11), more languages (NEW-14), free-plans register (ADM-27), open owner inputs (SHC-15), design tools licence (FUX-18) | owner decision | P3 | M | Needs real clients, a person or a licence check. Added in pass 2. |
+| AI model candidates and GPU (AI-09), model evals (AI-17), token credits (AI-13) | owner decision | P3 | L | Money and a model. Added in pass 2. |
+| Staging and tested rollback (SEC-17), pinned deploy (SEC-21, paused by order 016), manual a11y checks and per-role journeys (TST-12, TST-13, TST-14) | blocked | P2 | L | Staging (OD-09), server access (OD-07), a person. Added in pass 2. |
 
 ## 2. Not deployed
 
@@ -65,3 +69,5 @@ None is merged into integration. None was deleted. Suggested order is the one in
 | Run the 16 e2e journeys in CI (TST-07) | not built | P2 | M | Add CI job. |
 | Audit trace table, API and DB review, consistency command, issue register (FLW-AUD-01, 03, 04, 05) | not built | P2 | L | Write and run. |
 | Admin AI agent module (FLW-ADM-AI-01, 02) | not built | P3 | L | Needs the AI budget decision first. |
+| Page fade of the motion rules (FUX-04 rest, FLW-FUX-04) | not built | P3 | S | Tokens are in #26; page fade is not started. Added in pass 2. |
+| Log-based error count in the health panel (FLW-SEC-05, matrix O19-13) | not built | P3 | M | Not started. Added in pass 2. |
