@@ -16,6 +16,56 @@ What stands out for a technical reviewer:
 
 Honest limits: payments are not part of this product (it sells by quote). Email is in log-only mode until a mail provider is connected. The AI model for the assistant, booking reminders and enforced two-step verification are built and switched off by default. Hosting is a single virtual machine, with no staging environment yet.
 
+## System Inventory
+
+Counts below were taken from the code on the production branch (files, routes, model classes, migration folders, CI workflow and test files). Where a figure is an approximate line count it is marked "about".
+
+| Item | Count | How counted |
+|---|---|---|
+| Apps | 3 deployable parts: the React site, the Django application, the server-rendered account and two-step pages | Top-level code folders and the deploy files |
+| Screens and pages | 19 fixed public pages, 45 service pages, 14 industry pages, 3 journal articles, 8 admin console sections, 4 server-rendered pages (account portal, password reset confirm, reset complete, two-step enrolment) | Page and route folders, the catalog data file, the admin section list, the template folder |
+| API endpoints | 44 API routes, 6 system routes (health, robots, sitemap, schema, docs, redoc) | `path(...)` entries in the route files (config, accounts, leads, security, staff API) |
+| Backend apps | 6 (core, accounts, leads, security, audit, engines) | Folders under the backend apps folder |
+| Internal engines | 5 (leads, audit, notifications, permissions, analytics) | Engine registry |
+| Data entities | 10 (user, request, appointment, request event, assistant message, site settings, blocked day, two-step device, recovery code, audit entry) | Model files |
+| Migrations | 10 (accounts 2, audit 3, leads 4, security 1) | Migration folders |
+| Integrations | 6 (mail, AI model provider, Google sign-in, TLS certificates, GitHub, package registries) | Settings, requirement files, deploy scripts |
+| Background jobs | 0 queue workers. Request events run through an in-process event bus | Engine code; no job queue package in the requirement files |
+| Scheduled tasks | 1 in the repo (nightly backup). The audit-log export is a management command meant to run on a schedule that the operator sets up. Booking reminders are built, not switched on | Deploy scripts and management commands |
+| Management commands | 8 | Command folders of the apps |
+| Automated CI checks | 3 jobs (backend, frontend, security) | CI workflow file |
+| Test files | 41 backend, 8 frontend unit, 16 browser scripts, 2 deploy script tests = 67 | Test folders |
+| Test cases | 746 backend test functions, 65 frontend unit tests | Test function counts |
+
+## Frontend Inventory
+
+- **Public site.** One React single-page application with route-per-page, prebuilt to static files. Areas: home, services (8 groups), industries, government, about, approach, engagement and pricing, status lookup, three intake forms (discovery, consultation, contact), journal, and policy pages (privacy, terms, security, accessibility, responsible AI, procurement, support).
+- **Assistant widget** on every page.
+- **Account portal.** Server-rendered pages with light JavaScript: register, sign in, forgot and reset password, dashboard, my requests with timeline, profile and avatar, change password, delete account.
+- **Admin console** (React): overview, leads (table and lanes), team and roles, audit, security, settings, engines, AI placeholder; command palette; session warning.
+- **Roles.** Visitor (no account), customer, viewer (read-only), staff, owner. What each can do is in Product Overview and Security.
+- **Design system.** A bundled UI kit built on Radix primitives and shadcn components styled with Tailwind, brand tokens for colour, focus and motion, two bundled font families with open licences, light and dark themes, a brand logo set.
+- **State management.** Local component state and React context; server data fetched through one typed API client; form validation with shared schemas. No global state library.
+- **Responsiveness.** Mobile-first layouts; the admin collapses to a menu on narrow screens.
+- **Localization.** English and Arabic, with right-to-left layout, Arabic-aware search, and a language switch that persists per visitor; the account portal, Django admin and emails are also bilingual.
+
+## Backend Inventory
+
+| Module | Role |
+|---|---|
+| core | Health, staff API (11 read-only routes), lead export, feature flags, module registry, stale-lead rule, throttles, security headers |
+| accounts | Users, roles, cookie sessions, session limits, customer and staff token revocation, account portal API |
+| leads | Requests, appointments, booking rules, site settings, catalog, assistant, intake, reminders, pipeline |
+| security | Two-step verification, recovery codes, lockout, security events, admin login gate |
+| audit | Append-only audit log, audit export |
+| engines | Registry and in-process event bus with five engines |
+
+API groups: accounts (sign-in, sessions, profile, password and email flows), leads (requests, availability, status lookup, assistant, catalog), security (two-step), staff API (11 read-only routes), and system routes. The unique total is 44 API routes plus 6 system routes, as counted in the earlier release of this report. Media handling: customer avatars and uploaded images are served as images only, under a restrictive policy. Notifications: seven email types; in-app and push notifications are not built.
+
+## Infrastructure Inventory
+
+Reverse proxy with TLS and rate limits; supervised application service; PostgreSQL database; frontend published as static files; 18 deploy-folder files (deploy, rollback, backup, build with a memory guard, publish, header check, status report, proxy render, setup, certificate setup, database grants and tests); environments local, CI and production; nightly backups; one-step rollback to the previous commit; health endpoint with deployed commit; secret scanning and dependency audits in CI. No containers in production, no staging, no external monitoring.
+
 ## Product Overview
 
 **Problem.** A services company needs to turn website interest into organised sales conversations. Without a system, requests arrive by email and chat, bookings clash, nothing is tracked, and the team cannot see which requests are stale or where leads come from.
