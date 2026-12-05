@@ -37,7 +37,7 @@ def _team_user_for_password(request, email, password):
         gate.password_failed(email, ip)
         raise gate.Refused("invalid_credentials", "Invalid email or password.", 401)
     if not service.is_team_user(user):
-        raise gate.Refused("not_team", "Two-step verification is only for owner and staff accounts.", 403)
+        raise gate.Refused("not_team", "Two-step verification is only for team accounts.", 403)
     return user
 
 
