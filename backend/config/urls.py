@@ -1,13 +1,12 @@
 from django.conf import settings
 from django.conf.urls.static import static
 from django.contrib import admin
-from django.contrib.auth import views as auth_views
 from django.urls import include, path, reverse_lazy
 from django.views.generic import TemplateView
 from drf_spectacular.views import SpectacularAPIView, SpectacularRedocView, SpectacularSwaggerView
 
 from apps.accounts.urls import auth_patterns, user_patterns
-from apps.accounts.views import PortalView
+from apps.accounts.views import PortalView, ResetPasswordPageView
 from apps.core.staff_urls import staff_patterns
 from apps.core.views import HealthView
 from apps.leads import legacy_views
@@ -38,7 +37,7 @@ urlpatterns = [
     # Password reset page (Django built-in views; link is emailed by the API)
     path(
         "accounts/reset/<uidb64>/<token>/",
-        auth_views.PasswordResetConfirmView.as_view(
+        ResetPasswordPageView.as_view(
             template_name="account/password_reset_confirm.html", success_url=reverse_lazy("password-reset-complete")
         ),
         name="password-reset-confirm",
