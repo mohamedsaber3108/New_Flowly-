@@ -223,7 +223,9 @@ def test_the_account_portal_page_and_script_carry_the_code_field():
 
 def test_the_enrol_page_follows_the_portal_language_and_keeps_codes_left_to_right():
     page = Client().get("/account/mfa/enroll/").content.decode()
-    assert "localStorage.getItem('flowly-language') === 'ar'" in page  # the same key the portal reads
+    assert 'src="/static/mfa/enroll-boot.js"' in page  # SR-06: the language check moved out of the page
+    boot = (Path(__file__).resolve().parents[2] / "static" / "mfa" / "enroll-boot.js").read_text()
+    assert "localStorage.getItem('flowly-language') === 'ar'" in boot  # the same key the portal reads
     assert 'lang="ar"' in page and 'lang="en"' in page and 'dir="rtl"' not in page  # both texts, dir set by script
     assert 'href="/account/"' in page and "history.back" not in page and "javascript:" not in page
 
@@ -262,7 +264,8 @@ def test_google_sign_in_still_works_for_customers(require):
     customer = UserFactory()
     with mock.patch("apps.accounts.services.google_sign_in", return_value=customer):
         response = APIClient().post(f"{V1}/auth/social/google/callback/", {"id_token": "x"}, format="json")
-    assert response.status_code == 200 and response.json()["data"]["access"]
+    assert response.status_code == 200 and response.json()["data"]["session"] == "cookie"
+    assert response.cookies["flowly_customer_access"].value and "access" not in response.json()["data"]
 
 
 # --- lockout: 5 failures in 15 minutes lock 15 minutes, on every entrance, counted together ---------------------------
@@ -542,8 +545,8 @@ def test_a_refresh_token_from_a_code_sign_in_keeps_working_and_rotation_keeps_th
 
 
 def test_customers_refresh_tokens_are_not_affected_by_the_rule(require):
-    tokens = api_login(UserFactory().email).json()["data"]
-    assert refresh_with(tokens["refresh"]).status_code == 200
+    refresh = api_login(UserFactory().email).cookies["flowly_customer_refresh"].value
+    assert refresh_with(refresh).status_code == 200
 
 
 def test_the_shared_admin_key_is_refused_while_mfa_is_required_even_if_it_is_allowed(settings):
@@ -693,7 +696,9 @@ def clock():
 def use_cache(settings, backend):
     if backend == "db":  # the production cache: counters must not lose their 15 minutes here
         settings.CACHES = {
-            "default": {"BACKEND": "django.core.cache.backends.db.DatabaseCache", "LOCATION": "flowly_test_cache"}
+            "default": {"BACKEND": "django.core.cache.backends.db.DatabaseCache", "LOCATION": "flowly_test_cache"},
+            # SR-09: lockout counters live in their own alias, as in production.
+            "security": {"BACKEND": "django.core.cache.backends.db.DatabaseCache", "LOCATION": "flowly_test_security"},
         }
         call_command("createcachetable", verbosity=0)
         from django.core.cache import caches

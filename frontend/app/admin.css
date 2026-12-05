@@ -16,6 +16,10 @@
 .adm-side nav a{display:flex;align-items:center;gap:12px;padding:10px 12px;border-radius:8px;text-decoration:none;font-weight:600;font-size:13px;white-space:nowrap;overflow:hidden;transition:background var(--usam-motion-duration-hover)}
 .adm-side nav a:hover{background:var(--soft)}
 .adm-side nav a.current{background:var(--peach);color:var(--accent-deep)}
+/* FLW-TST-01: --accent-deep on peach is 4.44:1 (needs 4.5); a shade darker for the light theme only (4.8:1) */
+:root:not([data-theme=dark]) .adm-side nav a.current{color:#b5380d}
+/* small orange notes (period of a KPI) use the readable orange, not the brand orange (3.5:1) */
+.adm-def em{color:var(--accent-deep)}
 .adm-side nav svg{flex:none}
 .adm.is-collapsed .adm-label{display:none}
 .adm-only-narrow{display:none}
@@ -36,7 +40,7 @@
 .adm-user{position:relative}
 .adm-menu{position:absolute;inset-inline-end:0;inset-block-start:calc(100% + 6px);background:var(--surface);border:1px solid var(--line);border-radius:10px;box-shadow:var(--shadow);padding:12px;min-inline-size:220px;z-index:30;animation:adm-in var(--usam-motion-duration-dialog) var(--usam-motion-easing-standard)}
 .adm-menu p{margin:0 0 10px}
-#adm-main{padding:22px 24px 48px;outline:none;animation:adm-fade var(--usam-motion-duration-page-fade) var(--usam-motion-easing-standard)}
+#adm-main{padding:22px 24px 48px;outline:none;animation:adm-fade var(--usam-motion-duration-page-fade-admin) var(--usam-motion-easing-standard)}
 @keyframes adm-fade{from{opacity:0;transform:translateY(var(--usam-motion-distance-rise))}to{opacity:1;transform:none}}
 @keyframes adm-in{from{opacity:0;transform:scale(var(--usam-motion-dialog-scale-from))}to{opacity:1;transform:none}}
 /* page frame */
@@ -113,8 +117,70 @@
  .adm.is-collapsed .adm-label{display:inline}
  .adm-split.has-detail{grid-template-columns:1fr}
  .adm-top{padding:8px 12px}#adm-main{padding:16px 14px 40px}
- .adm-label-wide,.adm-palette-btn kbd{display:none}
+ .adm-palette-btn kbd{display:none}
+ /* the label stays for screen readers (the button would have no name), only out of sight */
+ .adm-label-wide{position:absolute;inline-size:1px;block-size:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 }
+/* leads table (FLW-ADM-03): sticky header inside its own scroll box, row menu, column list */
+.adm-tablewrap{max-block-size:68vh;overflow:auto;border:1px solid var(--line);border-radius:10px;background:var(--surface)}
+.adm-tablewrap .adm-table{border:0;border-radius:0;overflow:visible}
+.adm-tablewrap thead th{position:sticky;inset-block-start:0;z-index:2;background:var(--soft)}
+.adm-tablewrap:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.adm-toolbar{display:flex;justify-content:flex-end;margin-block-end:8px}
+.adm-popwrap{position:relative;display:inline-block}
+.adm-pop{position:absolute;inset-inline-end:0;inset-block-start:calc(100% + 4px);z-index:20;background:var(--surface);border:1px solid var(--line);border-radius:10px;box-shadow:var(--shadow);padding:10px;display:grid;gap:8px;min-inline-size:180px;animation:adm-in var(--usam-motion-duration-dialog) var(--usam-motion-easing-standard)}
+.adm-pop label{display:flex;gap:8px;align-items:center;font-size:13px}
+.adm-actcell{inline-size:56px;text-align:end}
+.adm-linkbtn svg{vertical-align:middle}
+.adm-emptyrow td{padding:0}
+/* KPI cards and role matrix */
+.adm-kpi-head{display:flex;justify-content:space-between;align-items:start;gap:8px}
+.adm-chart{margin-block:8px;direction:ltr}
+.adm-matrix{margin-block-start:28px}
+.adm-matrix h2{font-size:16px;margin:0 0 10px}
+.adm-yes{color:#067647;font-weight:700}.adm-no{color:var(--muted)}
+@media(prefers-reduced-motion:reduce){.adm-pop{animation:none}}
+/* FLW-ADM-04: detail drawer (slides from the end side on the kit drawer curve), timeline, engine and audit rows */
+.adm-drawer-wrap{position:fixed;inset:0;z-index:60;display:flex;justify-content:flex-end}
+.adm-drawer-backdrop{position:absolute;inset:0;background:#0006;animation:adm-dim var(--usam-motion-duration-dialog) var(--usam-motion-easing-standard)}
+.adm-drawer{position:relative;inline-size:min(440px,100%);block-size:100%;overflow:auto;background:var(--surface);border-inline-start:1px solid var(--line);box-shadow:var(--shadow);padding:18px 20px;animation:adm-slide var(--usam-motion-duration-sidebar) var(--usam-motion-easing-drawer)}
+.adm-drawer-head{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-block-end:14px}.adm-drawer-head h2{margin:0;font-size:18px}
+@keyframes adm-slide{from{transform:translateX(var(--usam-motion-distance-slide));opacity:0}to{transform:none;opacity:1}}
+[dir=rtl] .adm-drawer{animation-name:adm-slide-rtl}
+@keyframes adm-slide-rtl{from{transform:translateX(calc(-1 * var(--usam-motion-distance-slide)));opacity:0}to{transform:none;opacity:1}}
+@keyframes adm-dim{from{opacity:0}to{opacity:1}}
+.adm-timeline{list-style:none;margin:0;padding:0;border-inline-start:2px solid var(--line)}
+.adm-timeline li{position:relative;padding:8px 0 12px;padding-inline-start:18px}
+.adm-timeline li::before{content:"";position:absolute;inset-inline-start:-6px;inset-block-start:14px;inline-size:10px;block-size:10px;border-radius:50%;background:var(--accent)}
+.adm-timeline small{display:block;color:var(--muted)}
+.adm-rowbtn{all:unset;cursor:pointer;display:block}.adm-rowbtn:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:4px}
+.adm-err{color:#b42318;font-weight:600}
+.adm-plain{list-style:none;margin:0;padding:0}.adm-off{color:var(--muted)}.adm-disabled{background:var(--soft);color:var(--muted)}.adm-mfa{margin-block-start:16px}
 /* reduced motion: the skeleton shimmer and the entrance animations stop (kept last so it wins) */
-@media(prefers-reduced-motion:reduce){.adm-skel i{animation:none;background:var(--soft)}#adm-main,.adm-menu,.adm-palette{animation:none}}
+@media(prefers-reduced-motion:reduce){.adm-skel i{animation:none;background:var(--soft)}#adm-main,.adm-menu,.adm-palette,.adm-drawer,.adm-drawer-backdrop{animation:none}}
 @media(max-width:480px){.adm-user .adm-btn{max-inline-size:120px;overflow:hidden;text-overflow:ellipsis}.adm-env{font-size:9px;letter-spacing:.04em;padding:2px 5px}}
+/* pipeline lanes (FLW-UI-02): one lane per lead status, same rows as the table. CSS only; times from the kit tokens
+   (about 0 under reduced motion, and the animations are also switched off below). Text sits on --surface cards or in
+   --ink on --soft, never --muted on --soft, so contrast holds in light and dark. */
+.adm-viewtoggle{display:inline-flex;border:1px solid var(--line);border-radius:10px;overflow:hidden;margin-inline-end:auto}
+.adm-viewtoggle button{border:0;background:var(--surface);color:var(--ink);padding:7px 14px;font:inherit;font-size:13px;cursor:pointer}
+.adm-viewtoggle button+button{border-inline-start:1px solid var(--line)}
+.adm-viewtoggle button[aria-pressed="true"]{background:var(--action);color:#fff}
+.adm-viewtoggle button:focus-visible{outline:2px solid var(--focus);outline-offset:-2px}
+.adm-toolbar.has-toggle{justify-content:space-between;align-items:center;gap:12px}
+.adm-split>div{min-inline-size:0}
+.adm-lanes{display:flex;gap:12px;overflow-x:auto;padding-block-end:8px;align-items:flex-start}
+.adm-lanes:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+.adm-lane{flex:0 0 232px;background:var(--soft);border:1px solid var(--line);border-radius:12px;padding:10px;color:var(--ink)}
+.adm-lane h3{display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:13px;margin:0 0 10px;color:var(--ink)}
+.adm-lane h3 b{min-inline-size:22px;text-align:center;border-radius:20px;padding:1px 7px;background:var(--surface);border:1px solid var(--line);font-size:12px}
+.adm-lane ul{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+.adm-lane-empty{font-size:12px;margin:0;padding:6px 2px;color:var(--ink)}
+.adm-card-lead{display:block;background:var(--surface);color:var(--ink);border:1px solid var(--line);border-radius:10px;padding:9px 10px;text-decoration:none;font-size:13px;animation:adm-lane-in var(--usam-motion-duration-page-fade) var(--usam-motion-easing-standard) backwards;transition:transform var(--usam-motion-duration-hover) var(--usam-motion-easing-standard),border-color var(--usam-motion-duration-hover) var(--usam-motion-easing-standard)}
+.adm-card-lead:hover{transform:translateY(-2px);border-color:var(--action)}
+.adm-card-lead:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+.adm-card-lead.active{border-color:var(--action);box-shadow:0 0 0 1px var(--action)}
+.adm-card-lead strong{display:block;overflow-wrap:anywhere}
+.adm-card-lead small{margin-block-start:3px}
+@keyframes adm-lane-in{from{opacity:0;transform:translateY(var(--usam-motion-distance-rise))}to{opacity:1;transform:none}}
+@media(prefers-reduced-motion:reduce){.adm-card-lead{animation:none;transition:none}.adm-card-lead:hover{transform:none}}

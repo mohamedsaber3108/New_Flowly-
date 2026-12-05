@@ -1,0 +1,35 @@
+/* FLW-UI-03: 5 s landing intro. Pure CSS (keyframes, transform, opacity), no library.
+   The default state is the FINAL frame, so the page is complete without script and under reduced motion.
+   Only .hero[data-intro="play"] hides parts and reveals them. Every length of time is a share of
+   --usam-motion-duration-hero (5000ms, 0.01ms under reduced motion), so the three beats follow the token:
+   beat 1 mark 0-30%, beat 2 headline words 30-70%, beat 3 lanes and call to action 70-100%.
+   Only opacity, transform and stroke-dashoffset change, and the space is always reserved: no layout shift. */
+.hero-mark{display:block;width:34px;height:34px;color:var(--accent);margin-bottom:6px;overflow:visible}
+.hero-mark path{stroke:currentColor;stroke-width:.8;stroke-dasharray:1;stroke-dashoffset:0}
+.iw{display:inline-block}
+.intro-lanes{position:relative;margin-top:26px;max-width:520px}
+.intro-lanes ol{display:flex;gap:10px;list-style:none;margin:0;padding:0 0 12px}
+.intro-lanes li{flex:1;display:flex;align-items:center;gap:8px;border:1px solid var(--line);border-radius:999px;padding:7px 12px;font-size:12px;color:var(--ink);background:var(--surface)}
+.intro-lanes li b{display:grid;place-items:center;width:18px;height:18px;border-radius:50%;background:var(--action);color:#fff;font-size:10px;font-weight:600}
+.lane-line{position:absolute;inset-inline:0;bottom:0;height:2px;border-radius:2px;background:var(--accent);transform-origin:left center}
+[dir=rtl] .lane-line{transform-origin:right center}
+.intro-skip{position:absolute;inset-inline-end:0;top:-46px;z-index:3;border:1px solid var(--line);background:var(--surface);color:var(--ink);border-radius:999px;padding:6px 14px;font-size:12px;cursor:pointer}
+.intro-skip:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+
+@keyframes hero-mark-draw{from{stroke-dashoffset:1;fill-opacity:0}70%{stroke-dashoffset:0;fill-opacity:0}to{stroke-dashoffset:0;fill-opacity:1}}
+@keyframes hero-word-rise{from{opacity:.12;transform:translateY(.35em)}to{opacity:1;transform:none}}
+@keyframes hero-lane-on{from{opacity:.3;border-color:var(--line)}to{opacity:1;border-color:var(--accent)}}
+@keyframes hero-line-flow{from{transform:scaleX(0)}to{transform:scaleX(1)}}
+@keyframes hero-cta-settle{from{opacity:.4;transform:translateY(calc(var(--usam-motion-distance-rise) * 1.5))}to{opacity:1;transform:none}}
+
+.hero[data-intro="play"] .hero-mark path{animation:hero-mark-draw calc(var(--usam-motion-duration-hero) * .3) var(--usam-motion-easing-standard) both}
+.hero[data-intro="play"] .iw{animation:hero-word-rise calc(var(--usam-motion-duration-hero) * .2) var(--usam-motion-easing-standard) both;animation-delay:calc(var(--usam-motion-duration-hero) * (.3 + var(--i) * .06))}
+.hero[data-intro="play"] .intro-lanes li{animation:hero-lane-on calc(var(--usam-motion-duration-hero) * .08) var(--usam-motion-easing-standard) both;animation-delay:calc(var(--usam-motion-duration-hero) * (.7 + var(--k) * .07))}
+.hero[data-intro="play"] .lane-line{animation:hero-line-flow calc(var(--usam-motion-duration-hero) * .2) linear both;animation-delay:calc(var(--usam-motion-duration-hero) * .7)}
+.hero[data-intro="play"] .hero-actions{animation:hero-cta-settle calc(var(--usam-motion-duration-hero) * .1) var(--usam-motion-easing-standard) both;animation-delay:calc(var(--usam-motion-duration-hero) * .9)}
+
+@media (prefers-reduced-motion:reduce){
+  .hero[data-intro="play"] .hero-mark path,.hero[data-intro="play"] .iw,.hero[data-intro="play"] .intro-lanes li,
+  .hero[data-intro="play"] .lane-line,.hero[data-intro="play"] .hero-actions{animation:none}
+}
+@media (max-width:640px){.intro-lanes li{padding:6px 8px;font-size:11px;gap:5px}.intro-lanes ol{gap:6px}.intro-skip{top:-38px}}

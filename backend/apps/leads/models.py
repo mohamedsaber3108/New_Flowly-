@@ -112,6 +112,8 @@ class Appointment(TimeStampedModel):
     time = models.CharField(max_length=5)
     timezone = models.CharField(max_length=40, default="Africa/Cairo")
     status = models.CharField(max_length=20, choices=Status.choices, default=Status.PROVISIONAL, db_index=True)
+    # FLW-NEW-01: when the booking reminder email went out (empty = not sent). One reminder per appointment.
+    reminder_sent_at = models.DateTimeField(null=True, blank=True, editable=False)
 
     class Meta:
         db_table = "leads_appointment"

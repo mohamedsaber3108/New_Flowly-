@@ -7,7 +7,13 @@ SECRET_KEY = "test-secret-key-not-for-production-0123456789"
 ALLOWED_HOSTS = ["testserver", "localhost", "127.0.0.1"]
 PASSWORD_HASHERS = ["django.contrib.auth.hashers.MD5PasswordHasher"]  # fast tests only
 EMAIL_BACKEND = "django.core.mail.backends.locmem.EmailBackend"
-CACHES = {"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}}
+BOOKING_REMINDERS_ALLOW_TEST_MAIL = True  # FLW-NEW-01: let reminders "send" to the locmem outbox in tests only
+# "security" is its own alias (SR-09) but shares the default store here, so the many tests that end a lockout with
+# cache.clear() keep working; test_security_cache.py gives it a separate store to prove the split.
+CACHES = {
+    "default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache", "LOCATION": "flowly-test"},
+    "security": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache", "LOCATION": "flowly-test"},
+}
 STORAGES = {
     "default": {"BACKEND": "django.core.files.storage.FileSystemStorage"},
     "staticfiles": {"BACKEND": "django.contrib.staticfiles.storage.StaticFilesStorage"},

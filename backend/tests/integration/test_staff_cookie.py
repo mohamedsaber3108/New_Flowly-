@@ -1,6 +1,6 @@
 """FL-22: staff sign in with httpOnly cookies (and a CSRF header), not with tokens a page script can read.
 
-Customers are unchanged: tokens in the body, bearer header.
+Customers have their own cookies since FLW-SEC-01 (test_customer_cookie.py); a customer bearer header still works.
 """
 
 from io import StringIO
@@ -13,7 +13,7 @@ from rest_framework.test import APIClient
 from rest_framework_simplejwt.tokens import AccessToken, RefreshToken
 
 from apps.accounts import services
-from apps.accounts.session_cookie import ACCESS_COOKIE, REFRESH_COOKIE
+from apps.accounts.session_cookie import ACCESS_COOKIE, CUSTOMER_ACCESS_COOKIE, CUSTOMER_REFRESH_COOKIE, REFRESH_COOKIE
 from tests.factories import PASSWORD, OwnerFactory, RequestFactory, StaffFactory, UserFactory
 
 pytestmark = pytest.mark.django_db
@@ -64,13 +64,15 @@ def test_a_viewer_gets_the_cookie_too():
     assert ACCESS_COOKIE in response.cookies and "access" not in response.json()["data"]
 
 
-def test_customers_are_unchanged_tokens_in_the_body_and_no_staff_cookie():
+def test_customers_get_their_own_cookies_never_the_staff_ones():
+    """FLW-SEC-01: customers sign in by cookie too (tests in test_customer_cookie.py); a token client still works."""
     customer = UserFactory()
     response = sign_in(browser(), customer)
     data = response.json()["data"]
-    assert response.status_code == 200 and data["access"] and data["refresh"]
+    assert response.status_code == 200 and data["session"] == "cookie" and "access" not in data
     assert ACCESS_COOKIE not in response.cookies and REFRESH_COOKIE not in response.cookies
-    me = APIClient().get(f"{V1}/users/me/", HTTP_AUTHORIZATION=f"Bearer {data['access']}")
+    access = response.cookies[CUSTOMER_ACCESS_COOKIE].value
+    me = APIClient().get(f"{V1}/users/me/", HTTP_AUTHORIZATION=f"Bearer {access}")
     assert me.status_code == 200
 
 
@@ -166,7 +168,7 @@ def test_refresh_with_the_cookie_keeps_the_mfa_rule(settings):
 
 def test_a_token_sent_in_the_body_still_refreshes_for_token_clients():
     customer = UserFactory()
-    refresh = sign_in(browser(), customer).json()["data"]["refresh"]
+    refresh = sign_in(browser(), customer).cookies[CUSTOMER_REFRESH_COOKIE].value
     response = APIClient().post(f"{V1}/auth/token/refresh/", {"refresh": refresh}, format="json")
     assert response.status_code == 200 and response.json()["data"]["access"]
 
@@ -250,7 +252,8 @@ def test_sign_out_still_works_after_the_access_cookie_has_expired():
 
 def test_a_customer_sign_out_with_a_token_still_works_and_an_unsigned_call_is_401():
     customer = UserFactory()
-    tokens = sign_in(browser(), customer).json()["data"]
+    cookies = sign_in(browser(), customer).cookies
+    tokens = {"access": cookies[CUSTOMER_ACCESS_COOKIE].value, "refresh": cookies[CUSTOMER_REFRESH_COOKIE].value}
     header = {"HTTP_AUTHORIZATION": f"Bearer {tokens['access']}"}
     assert (
         APIClient().post(f"{V1}/auth/logout/", {"refresh": tokens["refresh"]}, format="json", **header).status_code
@@ -270,6 +273,8 @@ def test_the_team_console_keeps_no_staff_token_and_sends_the_csrf_header():
     assert "/api/v1/auth/token/refresh/" in source and "/api/v1/auth/logout/" in source
 
 
-def test_the_portal_does_not_store_a_staff_session():
+def test_the_portal_does_not_store_a_session():
     script = (ROOT / "backend" / "static" / "account" / "portal.js").read_text()
     assert "j.data.session === 'cookie'" in script and "X-CSRFToken" in script
+    assert "Authorization" not in script.replace("No Authorization header", "")
+    assert "setItem('flowly-access'" not in script and "setItem('flowly-refresh'" not in script

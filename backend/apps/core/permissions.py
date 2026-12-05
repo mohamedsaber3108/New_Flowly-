@@ -1,3 +1,5 @@
+from django.conf import settings
+from django.http import Http404
 from rest_framework.permissions import SAFE_METHODS, BasePermission
 
 TEAM_ROLES = ("owner", "staff")
@@ -35,9 +37,20 @@ class IsOwnerOrStaff(BasePermission):
 # resource:action names for the web admin's read-only staff API (FLW-ADM-01), checked on the server for every call.
 # Audit and security rules are owner only (default taken, owner may change); staff and viewer keep the rest.
 STAFF_READ_PERMISSIONS = frozenset(
-    {"leads:read", "analytics:read", "users:read", "audit:read", "security:read", "settings:read", "engines:read"}
+    {
+        "leads:read",
+        "analytics:read",
+        "users:read",
+        "audit:read",
+        "security:read",
+        "settings:read",
+        "engines:read",
+        "leads:export",  # FLW-ADM-09: server CSV export with a reason and an audit entry. Owner only.
+        "flags:read",
+    }
 )
-_SHARED_READS = STAFF_READ_PERMISSIONS - {"audit:read", "security:read"}
+# Feature flags (FLW-ADM-13) are owner only too: they show how sign-in and the assistant are hardened.
+_SHARED_READS = STAFF_READ_PERMISSIONS - {"audit:read", "security:read", "leads:export", "flags:read"}
 ROLE_PERMISSIONS = {"owner": STAFF_READ_PERMISSIONS, "staff": _SHARED_READS, "viewer": _SHARED_READS}
 
 
@@ -60,6 +73,17 @@ class StaffReadPermission(BasePermission):
         if not allowed:
             _audit_denied(request, view)
         return allowed
+
+
+class TeamDocsPermission(BasePermission):
+    """SR-10: the API schema and docs pages (SPECTACULAR_SETTINGS SERVE_PERMISSIONS) are for signed-in team users
+    only, with the same role rule as the staff API reads. Everyone else gets 404, not 401/403, so the routes are not
+    confirmed. Open to everyone while DEBUG is on, for local work."""
+
+    def has_permission(self, request, view):
+        if settings.DEBUG or has_role(request.user, READ_ROLES):
+            return True
+        raise Http404
 
 
 class IsTeamReadOrWrite(BasePermission):

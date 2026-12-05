@@ -101,7 +101,22 @@ def restart_state():
     EventBus.clear()
     _handlers.update(handlers)
     setup._initialized = flag
-    importlib.reload(engine_signals)  # same dispatch_uid: the receivers stay connected once
+    reconnect_receivers()
+
+
+def reconnect_receivers():
+    """Put the signal receivers back for good after a test reloaded or disconnected them.
+
+    A reload of apps.engines.signals keeps the OLD receiver entry (same dispatch_uid, Django does not replace it), and
+    Django holds receivers by weak reference. Once Python frees the old function the receiver is dead, and the
+    notifications check fails in whichever test runs next (order and garbage-collector dependent). So the receivers are
+    disconnected by uid and connected again to the functions the module holds now (alive as long as the module)."""
+    for signal, uid, func in (
+        (request_created, engine_signals.UID_CREATED, engine_signals.publish_request_created),
+        (request_status_changed, engine_signals.UID_STATUS_CHANGED, engine_signals.publish_request_status_changed),
+    ):
+        signal.disconnect(dispatch_uid=uid)
+        signal.connect(func, dispatch_uid=uid, weak=False)  # strong, like apps/engines/signals.py
 
 
 def test_starting_the_engines_twice_for_real_gives_one_handler_one_receiver_and_one_mail(
@@ -152,7 +167,7 @@ def test_a_disconnected_signal_receiver_shows_notifications_as_error_on_the_rout
     try:
         assert engines_route()["notifications"]["health"]["last_error"] == "RuntimeError"
     finally:
-        importlib.reload(engine_signals)  # connects it again
+        reconnect_receivers()  # connects it again, to a function that stays alive
     assert engines_route()["notifications"]["health"]["last_error"] is None
 
 
@@ -209,8 +224,12 @@ def test_one_status_change_sends_what_it_sent_before(payload, settings, mailoutb
 def test_permissions_engine_reports_roles_and_permission_counts_and_changes_nothing():
     engine = EngineRegistry.get("permissions")
     before = {role: set(perms) for role, perms in ROLE_PERMISSIONS.items()}
-    assert engine.summary() == {"all": len(STAFF_READ_PERMISSIONS), "roles": {"owner": 7, "staff": 5, "viewer": 5}}
-    assert "7 permissions" in engine.description and "viewer 5" in engine.description
+    # Counts come from the table itself, so adding a permission (like leads:export) never breaks this test.
+    counts = {role: len(perms) for role, perms in ROLE_PERMISSIONS.items()}
+    assert set(counts) == {"owner", "staff", "viewer"}
+    assert engine.summary() == {"all": len(STAFF_READ_PERMISSIONS), "roles": counts}
+    assert f"{len(STAFF_READ_PERMISSIONS)} permissions" in engine.description
+    assert f"viewer {counts['viewer']}" in engine.description
     assert engine.health()["last_error"] is None
     assert {role: set(perms) for role, perms in ROLE_PERMISSIONS.items()} == before  # read only
 
@@ -235,4 +254,59 @@ def test_the_engines_route_lists_five_engines_with_notifications_and_permissions
     assert rows["notifications"]["subscribed_events"] == ["request.created", "request.status_changed"]
     assert rows["permissions"]["subscribed_events"] == []
     assert all(r["health"]["last_error"] is None and r["health"]["last_ok_at"] for r in rows.values())
-    assert "viewer 5" in rows["permissions"]["description"]
+    assert f"viewer {len(ROLE_PERMISSIONS['viewer'])}" in rows["permissions"]["description"]
+
+
+def test_receivers_and_handlers_are_still_in_place_after_the_restart_tests():
+    """Earlier tests reload apps.engines.signals. A reload must not leave a receiver that python can drop later (a
+    weak reference to the replaced function), or the notifications check fails in whatever test runs next."""
+    import gc
+
+    gc.collect()
+    request_created._live_receivers(None)  # makes Django sweep dead (garbage-collected) receivers now
+    request_status_changed._live_receivers(None)
+    assert engine_signals.receivers_connected()
+    assert all(r["health"]["last_error"] is None for r in engines_route().values())
+
+
+def test_after_the_repair_the_receivers_survive_garbage_collection():
+    import gc
+
+    gc.collect()
+    request_created._live_receivers(None)
+    request_status_changed._live_receivers(None)
+    assert engine_signals.receivers_connected()
+    assert engines_route()["notifications"]["health"]["last_error"] is None
+
+
+# --- strong receivers (fix(engines): no test-order mail loss) ---------------------------------------------------------
+
+
+def test_reloads_and_garbage_collection_never_lose_the_receivers_20_times(restart_state, settings, mailoutbox):
+    """The receivers are connected with weak=False: a reload of the module plus a forced garbage collection must
+    never leave a dead receiver. Each round sends one signal and must give exactly one visitor receipt."""
+    import gc
+
+    settings.TEAM_NOTIFY_EMAIL = ""
+    for round_number in range(20):
+        importlib.reload(engine_signals)
+        gc.collect()
+        request_created._live_receivers(None)  # Django drops dead weak receivers here; a strong one stays
+        assert engine_signals.receivers_connected(), round_number
+        uids = [key[0] for key, *_ in request_created.receivers]
+        assert uids.count("engines.request_created") == 1, round_number  # dispatch_uid: still one receiver
+        mailoutbox.clear()
+        request_created.send(sender=Request, req=make_request(), appointment=None)
+        assert [m.to for m in mailoutbox] == [[VISITOR["email"]]], round_number
+        assert EngineRegistry.get("notifications").health()["last_error"] is None, round_number
+
+
+def test_the_receivers_are_held_strongly():
+    for signal, uid in (
+        (request_created, engine_signals.UID_CREATED),
+        (request_status_changed, engine_signals.UID_STATUS_CHANGED),
+    ):
+        entries = [entry for entry in signal.receivers if entry[0][0] == uid]
+        assert len(entries) == 1
+        receiver = entries[0][1]
+        assert callable(receiver) and receiver.__name__.startswith("publish_request_")  # a function, not a weakref

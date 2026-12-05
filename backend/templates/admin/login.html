@@ -11,13 +11,8 @@
     <style>
         html:not([data-flowly-lang="ar"]) .fl-ar, html[data-flowly-lang="ar"] .fl-en { display: none; }
     </style>
-    <script>
-        (function () {
-            try {
-                if (localStorage.getItem('flowly-language') === 'ar') document.documentElement.setAttribute('data-flowly-lang', 'ar');
-            } catch (e) {}
-        })();
-    </script>
+    {# Was an inline script; a static file now so the admin CSP allows no inline script (SR-06). #}
+    <script src="{% static 'flowly/admin-lang.js' %}"></script>
 {% endblock %}
 
 {% block title %}

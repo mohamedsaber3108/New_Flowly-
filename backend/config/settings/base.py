@@ -51,6 +51,7 @@ INSTALLED_APPS = [
 
 MIDDLEWARE = [
     "django.middleware.security.SecurityMiddleware",
+    "apps.core.csp.ContentSecurityPolicyMiddleware",  # SR-06: CSP for the pages Django serves
     "apps.core.middleware.StaffApiNoStoreMiddleware",
     "whitenoise.middleware.WhiteNoiseMiddleware",
     "corsheaders.middleware.CorsMiddleware",
@@ -225,6 +226,14 @@ SPECTACULAR_SETTINGS = {
     ),
     "VERSION": "1.0.0",
     "SERVE_INCLUDE_SCHEMA": False,
+    # SR-10: api/schema/, api/docs/ and api/redoc/ answer only to a signed-in team user (admin session or the staff
+    # sign-in); everyone else gets 404. Open while DEBUG is on.
+    "SERVE_PERMISSIONS": ["apps.core.permissions.TeamDocsPermission"],
+    "SERVE_AUTHENTICATION": [
+        # The Docs* classes treat any sign-in error (bad bearer, expired cookie) as anonymous, so it is a 404 too.
+        "apps.leads.auth.DocsSessionAuthentication",
+        "apps.leads.auth.DocsTeamJWTAuthentication",
+    ],
     "COMPONENT_SPLIT_REQUEST": True,
     "SCHEMA_PATH_PREFIX": r"/api/v1",
     "ENUM_NAME_OVERRIDES": {
@@ -240,17 +249,38 @@ CACHES = {
         "BACKEND": "django.core.cache.backends.db.DatabaseCache",
         "LOCATION": "flowly_cache_table",
         # Django's default is 300 entries. When the table is full it deletes the lowest KEYS first (not the oldest),
-        # and every visitor's throttle key adds a row, so counters such as "assistant:model-calls:<day>" and the
-        # sign-in lock counters could be thrown away early and a cap would reset. 50000 rows is a few MB; when it is
+        # and every visitor's throttle key adds a row, so counters such as "assistant:model-calls:<day>" could
+        # be thrown away early and a cap would reset. 50000 rows is a few MB; when it is
         # ever full, only 1 row in 10 is culled.
         "OPTIONS": {"MAX_ENTRIES": 50000, "CULL_FREQUENCY": 10},
-    }
+    },
+    # SR-09: sign-in lockout counters (security/lockout.py) and team session marks (accounts/session_limits.py) live
+    # in their own table, so throttle and assistant keys in "default" can never cull them. Rows here come only from
+    # failed sign-ins (rate limited by auth_login) and team sessions, and expire within 15 minutes or 9 hours; a cull
+    # deletes expired rows first. A cull of live rows would need 1,000,000 live rows, far more than real use.
+    # `manage.py createcachetable` (run by deploy.sh and ec2-setup.sh) creates this table too.
+    "security": {
+        "BACKEND": "django.core.cache.backends.db.DatabaseCache",
+        "LOCATION": "flowly_security_cache",
+        "OPTIONS": {"MAX_ENTRIES": 1_000_000, "CULL_FREQUENCY": 10},
+    },
 }
 
 # --- Flowly business settings ----------------------------------------------
 ADMIN_TOKEN = config("ADMIN_TOKEN", default="")  # legacy /team bearer token (>= 32 chars)
 # Where `manage.py export_audit_log` writes its daily JSONL + SHA-256 files (a folder on the app server).
 AUDIT_EXPORT_DIR = config("AUDIT_EXPORT_DIR", default=str(BASE_DIR / "audit_exports"))
+# Booking reminder email (FLW-NEW-01, `manage.py send_booking_reminders`). Default OFF until mail is live: with it off
+# the command only reports what it would send. The window is in hours before the consultation starts.
+BOOKING_REMINDERS_ENABLED = config("BOOKING_REMINDERS_ENABLED", default=False, cast=bool)
+BOOKING_REMINDER_FROM_HOURS = config("BOOKING_REMINDER_FROM_HOURS", default=20, cast=int)
+BOOKING_REMINDER_TO_HOURS = config("BOOKING_REMINDER_TO_HOURS", default=28, cast=int)
+# Short notice: an appointment booked less than this many hours before it starts gets no reminder (its booking
+# receipt went out shortly before). Default taken: 36 hours; the owner may change it.
+BOOKING_REMINDER_MIN_LEAD_HOURS = config("BOOKING_REMINDER_MIN_LEAD_HOURS", default=36, cast=int)
+# Health panel (FLW-ADM-11). Both are read from the environment (deploy.sh writes the first into backend/.env).
+FLOWLY_GIT_SHA = config("FLOWLY_GIT_SHA", default="")  # deployed commit; empty = read .git/HEAD, else "unknown"
+FLOWLY_BACKUP_STAMP = config("FLOWLY_BACKUP_STAMP", default="")  # a file whose modified time is the last backup
 # The shared ADMIN_TOKEN is ignored (401) unless this is True. Default off: team members sign in with a named account.
 ALLOW_SHARED_ADMIN_TOKEN = config("ALLOW_SHARED_ADMIN_TOKEN", default=False, cast=bool)
 
@@ -309,7 +339,10 @@ DATA_UPLOAD_MAX_MEMORY_SIZE = 1024 * 1024
 FILE_UPLOAD_MAX_MEMORY_SIZE = MAX_UPLOAD_SIZE_MB * 1024 * 1024
 
 # --- Email ------------------------------------------------------------------
-EMAIL_BACKEND = config("EMAIL_BACKEND", default="django.core.mail.backends.console.EmailBackend")
+# Default: the console backend that hides reset and verification secrets (FLW-AI-01). Real SMTP is unchanged.
+EMAIL_BACKEND = config("EMAIL_BACKEND", default="apps.core.console_mail.EmailBackend")
+if EMAIL_BACKEND == "django.core.mail.backends.console.EmailBackend":
+    EMAIL_BACKEND = "apps.core.console_mail.EmailBackend"  # never print sign-in secrets, even if set by hand
 EMAIL_HOST = config("EMAIL_HOST", default="localhost")
 EMAIL_PORT = config("EMAIL_PORT", default=587, cast=int)
 EMAIL_USE_TLS = config("EMAIL_USE_TLS", default=True, cast=bool)

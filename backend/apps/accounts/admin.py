@@ -1,23 +1,121 @@
+import types
+
+from django import forms
 from django.contrib import admin
 from django.contrib.auth.admin import UserAdmin as DjangoUserAdmin
+from django.core.exceptions import PermissionDenied
+from django.db import transaction
 from unfold.admin import ModelAdmin as UnfoldModelAdmin
-from unfold.forms import AdminPasswordChangeForm, UserChangeForm, UserCreationForm
+from unfold.forms import AdminOwnPasswordChangeForm, AdminPasswordChangeForm, UserChangeForm, UserCreationForm
 
 from apps.audit import service as audit
+from apps.audit.context import current_request
 from apps.security import lockout
 from apps.security import service as mfa_service
 
+from . import services
 from .models import User
 
 # Fields whose change gives or removes access. Any change is audited, fail closed.
 ACCESS_FIELDS = ("role", "status", "is_active", "is_staff", "is_superuser", "is_deleted")
+LAST_OWNER_ERROR = "This is the last owner. Make another person owner first."
+
+
+def stays_owner(values):
+    """True when these role/status/is_active/is_deleted values still describe an active owner."""
+    return (
+        values["role"] == User.Role.OWNER
+        and values["status"] == User.Status.ACTIVE
+        and bool(values["is_active"])
+        and not values["is_deleted"]
+    )
+
+
+class OwnerSafeChangeForm(UserChangeForm):
+    """The last owner keeps the owner role and stays active (acceptance S-06). Checked in clean(), where
+    `self.instance` still holds the stored values; the refusal is audited (result denied)."""
+
+    def clean(self):
+        data = super().clean()
+        stored = self.instance
+        # The admin runs this inside its own transaction, so the owner-row lock taken here is held until the save
+        # ends (a second owner's save waits, then sees the result). Outside the admin the lock ends with this block.
+        last_owner = False
+        if stored.pk and stored.role == User.Role.OWNER:  # locking is only needed when an owner is being edited
+            with transaction.atomic():
+                last_owner = stored.is_last_owner(lock=True)
+        if last_owner:
+            new = {f: data.get(f, getattr(stored, f)) for f in ("role", "status", "is_active", "is_deleted")}
+            if not stays_owner(new):
+                audit.record(
+                    audit.A.USER_ROLE,
+                    target=stored,
+                    before={f: getattr(stored, f) for f in new},
+                    after=new,
+                    reason="Refused in Django admin: last owner",
+                    result=audit.R.DENIED,
+                    sensitive=True,
+                )
+                raise forms.ValidationError(LAST_OWNER_ERROR)
+        return data
+
+
+class _EndsSignIns:
+    """SR-02 in the Django admin: a password set here signs out every device of that user (refresh tokens
+    blacklisted, the tokens_valid_after cut-off set). The new password and the revocation are one transaction:
+    if the revocation fails, the password is not changed either."""
+
+    def save(self, commit=True):
+        if not commit:
+            return super().save(commit=False)
+        # The admin builds these forms without the request; the audit context middleware keeps it for this request.
+        request = current_request()
+        signed_in = getattr(request, "user", None)
+        actor = signed_in if getattr(signed_in, "is_authenticated", False) else None
+        with transaction.atomic():
+            user = super().save(commit=True)
+            services.end_sign_ins_after_password_change(user, "admin", actor=actor)
+        return user
+
+
+class SignOutPasswordChangeForm(_EndsSignIns, AdminPasswordChangeForm):
+    """An owner sets another user's password (UserAdmin "change password" page)."""
+
+
+class SignOutOwnPasswordChangeForm(_EndsSignIns, AdminOwnPasswordChangeForm):
+    """A signed-in admin changes their own password (the admin's "change password" link)."""
+
+
+def _password_change(self, request, extra_context=None):
+    """The admin's own "change password" page with SignOutOwnPasswordChangeForm.
+
+    `admin.site` here is Unfold's UnfoldAdminSite (unfold.apps replaces Django's default site in ready()), and its
+    password_change() hard-codes unfold.forms.AdminOwnPasswordChangeForm, so `password_change_form` is ignored.
+    Same body as Unfold's method, with our form. Bound to this site only, before config/urls.py builds the URLs.
+    """
+    from django.contrib.auth.views import PasswordChangeView
+    from django.urls import reverse
+
+    defaults = {
+        "form_class": SignOutOwnPasswordChangeForm,
+        "success_url": reverse(f"{self.name}:password_change_done", current_app=self.name),
+        "extra_context": {**self.each_context(request), **(extra_context or {})},
+    }
+    if self.password_change_template is not None:
+        defaults["template_name"] = self.password_change_template
+    request.current_app = self.name
+    return PasswordChangeView.as_view(**defaults)(request)
+
+
+admin.site.password_change_form = SignOutOwnPasswordChangeForm  # read by Django's own AdminSite
+admin.site.password_change = types.MethodType(_password_change, admin.site)  # Unfold's site ignores the line above
 
 
 @admin.register(User)
 class UserAdmin(DjangoUserAdmin, UnfoldModelAdmin):
-    form = UserChangeForm
+    form = OwnerSafeChangeForm
     add_form = UserCreationForm
-    change_password_form = AdminPasswordChangeForm
+    change_password_form = SignOutPasswordChangeForm
     model = User
 
     actions = ["reset_two_step_verification", "clear_sign_in_lock"]
@@ -82,6 +180,12 @@ class UserAdmin(DjangoUserAdmin, UnfoldModelAdmin):
             stored = User.objects.get(pk=obj.pk)
             before = {f: getattr(stored, f) for f in ACCESS_FIELDS}
         after = {f: getattr(obj, f) for f in ACCESS_FIELDS}
+        if change and stored.role == User.Role.OWNER and not stays_owner(after):
+            # Second line of defence behind the form (also covers a save that skips the form). The lock is the same
+            # one as in the form and is held until the admin transaction ends; the last owner is refused.
+            with transaction.atomic():
+                if stored.is_last_owner(lock=True):
+                    raise PermissionDenied(LAST_OWNER_ERROR)
         changed = {f for f in ACCESS_FIELDS if before.get(f) != after[f]} if change else set()
         super().save_model(request, obj, form, change)
         if not change:

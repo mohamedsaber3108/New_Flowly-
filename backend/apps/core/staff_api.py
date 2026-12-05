@@ -15,6 +15,7 @@ from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.db.models import Count, Exists, OuterRef
 from django.http import Http404
+from django.urls import reverse
 from django.utils import timezone
 from django_filters import rest_framework as filters
 from drf_spectacular.types import OpenApiTypes
@@ -24,7 +25,9 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from apps.audit.models import AuditEntry
+from apps.core import flags
 from apps.core.permissions import READ_ROLES, StaffReadPermission
+from apps.core.stale import CLOSED_STATUSES, STALE_DAYS, STALE_DEFINITION, stale_leads
 from apps.core.utils import mail_mode
 from apps.engines.registry import EngineRegistry
 from apps.leads import pipeline, site_settings
@@ -36,8 +39,7 @@ from apps.security.models import MfaDevice
 logger = logging.getLogger(__name__)
 User = get_user_model()
 
-CLOSED_STATUSES = ("completed", "declined", "canceled")
-STALE_DAYS = 7  # default taken: an open request nobody touched for 7 days is "stale"; the owner may change it
+# CLOSED_STATUSES and STALE_DAYS now live in apps.core.stale (one stale rule for the KPI, the filter and the list).
 
 
 class StaffReadView:
@@ -94,8 +96,8 @@ class LeadFilter(filters.FilterSet):
         return due if value else queryset.exclude(pk__in=due.values("pk"))
 
     def filter_stale(self, queryset, name, value):
-        stale = _open(queryset).filter(updated_at__lt=timezone.now() - timedelta(days=STALE_DAYS))
-        return stale if value else queryset.exclude(pk__in=stale.values("pk"))
+        stale = stale_leads().values("pk")  # the one shared rule (apps.core.stale)
+        return queryset.filter(pk__in=stale) if value else queryset.exclude(pk__in=stale)
 
 
 class LeadSerializer(TeamRequestSerializer):
@@ -196,8 +198,7 @@ class KpiView(StaffReadView, APIView):
             return {"sources": pipeline.win_rate_by_source()}
 
         def stale():
-            cutoff = now - timedelta(days=STALE_DAYS)
-            return {"count": _open(Request.objects.all()).filter(updated_at__lt=cutoff).count(), "days": STALE_DAYS}
+            return {"count": stale_leads(now=now).count(), "days": STALE_DAYS}  # same rule as the stale list
 
         return Response(
             _wrap(
@@ -225,7 +226,7 @@ class KpiView(StaffReadView, APIView):
                 ),
                 stale=_section(
                     stale,
-                    definition=f"Open requests (not completed, declined, canceled) unchanged for {STALE_DAYS} days.",
+                    definition=STALE_DEFINITION.format(days=STALE_DAYS),
                     period="now",
                     as_of=as_of,
                 ),
@@ -399,6 +400,10 @@ class SecurityOverviewView(StaffReadView, APIView):
 # --- Settings and engines ----------------------------------------------------------------------------------------
 
 
+def _is_owner(user) -> bool:
+    return bool(getattr(user, "is_superuser", False) or getattr(user, "role", None) == "owner")
+
+
 class SettingsView(StaffReadView, APIView):
     required_permission = "settings:read"
 
@@ -425,6 +430,9 @@ class SettingsView(StaffReadView, APIView):
                 "mail": mail_mode(),
                 "updated_at": row.updated_at if row else None,
                 "updated_by": row.updated_by.email if row and row.updated_by else None,
+                # Where the owner changes these (the Django admin lives at the secret ADMIN_URL, so the path comes
+                # from the server, never from the frontend). Other roles get null: the path stays private.
+                "admin_link": reverse("admin:leads_sitesettings_changelist") if _is_owner(request.user) else None,
             }
 
         return Response(
@@ -450,3 +458,26 @@ class EnginesView(StaffReadView, APIView):
                 {"error": True, "generated_at": now, "engines": None, "message": "Status could not be loaded."}
             )
         return Response({"error": False, "generated_at": now, "engines": engines})
+
+
+# --- Feature flags (FLW-ADM-13) ----------------------------------------------------------------------------------
+
+
+class FlagsView(StaffReadView, APIView):
+    """Every allowlisted flag (apps/core/flags.py) with its value, default and where it is changed. Owner only."""
+
+    required_permission = "flags:read"
+
+    @extend_schema(
+        tags=["staff"], summary="Feature flags: on/off switches and limits (read only)", responses=OpenApiTypes.OBJECT
+    )
+    def get(self, request):
+        return Response(
+            _wrap(
+                flags=_section(
+                    lambda: {"items": flags.current_flags()},
+                    definition="Only booleans and small numbers. Secrets, keys, addresses and URLs are never listed.",
+                    as_of=timezone.now().isoformat(),
+                )
+            )
+        )

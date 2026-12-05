@@ -1,4 +1,4 @@
-<!doctype html>
+{% load static %}<!doctype html>
 <html lang="en" dir="ltr">
 <head>
   <meta charset="utf-8">
@@ -6,29 +6,9 @@
   <meta name="robots" content="noindex">
   <title>Two-step verification | Flowly</title>
   {# Same language setting as the account portal (localStorage "flowly-language"). Set before the page is drawn. #}
-  <script>
-    (function () {
-      var ar = false;
-      try { ar = localStorage.getItem('flowly-language') === 'ar'; } catch (e) {}
-      var root = document.documentElement;
-      root.lang = ar ? 'ar' : 'en';
-      root.dir = ar ? 'rtl' : 'ltr';
-      if (ar) document.title = 'التحقق بخطوتين | Flowly';
-    })();
-  </script>
-  <style>
-    body { font-family: system-ui, sans-serif; margin: 0; background: #f6f6f4; color: #1b1b1b; }
-    main { max-width: 34rem; margin: 2rem auto; padding: 0 1rem; }
-    form, .box { background: #fff; border: 1px solid #d8d8d2; border-radius: .5rem; padding: 1rem; margin: 1rem 0; }
-    label { display: block; margin: .75rem 0 .25rem; font-weight: 600; }
-    input[type=email], input[type=password], input[type=text] { width: 100%; box-sizing: border-box; padding: .6rem; font-size: 1rem; }
-    button { margin-top: 1rem; padding: .7rem 1.2rem; font-size: 1rem; }
-    code, pre { font-size: 1.05rem; word-break: break-all; white-space: pre-wrap; unicode-bidi: isolate; }
-    pre { text-align: left; }
-    .err { color: #9b1c1c; font-weight: 600; }
-    a { color: #0b4fb3; }
-    html[lang="ar"] span[lang="en"], html:not([lang="ar"]) span[lang="ar"] { display: none; }
-  </style>
+  {# Script and styles are static files (no inline code), for the Content-Security-Policy (SR-06). #}
+  <script src="{% static 'mfa/enroll-boot.js' %}"></script>
+  <link rel="stylesheet" href="{% static 'mfa/enroll.css' %}">
 </head>
 <body>
 <main id="main" tabindex="-1">
@@ -93,25 +73,7 @@
     </div>
   {% endif %}
 </main>
-{# Server messages are English. In Arabic mode the known ones are swapped for their Arabic text; any other stays as it is. #}
-<script>
-  (function () {
-    var el = document.getElementById('err');
-    if (!el || document.documentElement.lang !== 'ar') return;
-    var AR = {
-      'Invalid email or password.': 'البريد أو كلمة المرور غير صحيحة.',
-      'Two-step verification is only for owner and staff accounts.': 'التحقق بخطوتين لحسابات المالك والفريق فقط.',
-      'Two-step verification is already set up. Ask the owner to reset it.': 'التحقق بخطوتين مفعّل بالفعل. اطلب من المالك إعادة تعيينه.',
-      'Two-step verification is not configured on this server yet.': 'التحقق بخطوتين غير مُعدّ على هذا الخادم بعد.',
-      'The setup took too long. Start again.': 'استغرق الإعداد وقتًا طويلًا. ابدأ من جديد.',
-      'Start the setup again.': 'ابدأ الإعداد من جديد.',
-      'That verification code is not valid. Try the next one.': 'رمز التحقق غير صحيح. جرّب الرمز التالي.',
-      'That verification code is not valid.': 'رمز التحقق غير صحيح.',
-      'Too many failed sign-in attempts. Try again in 15 minutes.': 'محاولات دخول فاشلة كثيرة. حاول بعد ١٥ دقيقة.'
-    };
-    var text = el.textContent.trim();
-    if (AR[text]) el.textContent = AR[text];
-  })();
-</script>
+{# Server messages are English. In Arabic mode the known ones are swapped for their Arabic text (static file). #}
+<script src="{% static 'mfa/enroll-ar.js' %}"></script>
 </body>
 </html>

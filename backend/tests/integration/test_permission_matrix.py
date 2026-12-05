@@ -45,14 +45,19 @@ ROUTES = [
     ("v1-stats-get", "get", "/api/v1/admin/stats/", "team_read", None),
     # FLW-ADM-01: the read-only staff API for the web admin. Viewer reads; a write method is never allowed.
     ("staff-leads-get", "get", "/api/v1/admin/leads/", "staff_read", None),
+    ("staff-stale-get", "get", "/api/v1/admin/leads/stale/", "staff_read", None),  # FLW-ADM-12
     ("staff-lead-detail-get", "get", "/api/v1/admin/leads/{ref}/", "staff_read", None),
     ("staff-kpis-get", "get", "/api/v1/admin/kpis/", "staff_read", None),
     ("staff-team-get", "get", "/api/v1/admin/team/", "staff_read", None),
     ("staff-audit-get", "get", "/api/v1/admin/audit/", "staff_owner_read", None),
     ("staff-security-get", "get", "/api/v1/admin/security/", "staff_owner_read", None),
+    ("staff-flags-get", "get", "/api/v1/admin/flags/", "staff_owner_read", None),  # FLW-ADM-13
+    ("staff-flags-post", "post", "/api/v1/admin/flags/", "staff_owner_write", {"DEBUG": True}),
     ("staff-settings-get", "get", "/api/v1/admin/settings/", "staff_read", None),
     ("staff-engines-get", "get", "/api/v1/admin/engines/", "staff_read", None),
     ("staff-leads-post", "post", "/api/v1/admin/leads/", "staff_write", {"status": "confirmed"}),
+    # FLW-ADM-09: the CSV export is a POST that only the owner may make (leads:export); staff and viewer get 403.
+    ("staff-export-post", "post", "/api/v1/admin/leads/export/", "staff_owner_write", {"reason": "Monthly review"}),
     ("staff-team-patch", "patch", "/api/v1/admin/team/", "staff_write", {"role": "owner"}),
     ("staff-audit-delete", "delete", "/api/v1/admin/audit/", "staff_owner_write", None),
     ("v1-dashboard-get", "get", "/api/v1/dashboard/", "customer", None),
@@ -142,11 +147,12 @@ def test_matrix(route, caller, ref, settings):
         "/api/v1/admin/security/",
         "/api/v1/admin/settings/",
         "/api/v1/admin/engines/",
+        "/api/v1/admin/flags/",
     ],
 )
 def test_allowed_team_reads_return_200(url, settings):
     settings.ALLOW_SHARED_ADMIN_TOKEN = True
-    owner_only = url.endswith(("/audit/", "/security/"))
+    owner_only = url.endswith(("/audit/", "/security/", "/flags/"))
     staff_api = url.startswith("/api/v1/admin/") and not url.endswith(("/requests/", "/stats/"))
     for caller in ("viewer", "staff", "owner", "admin_token"):
         want = 200
@@ -452,11 +458,12 @@ def test_a_viewer_cannot_change_add_or_delete_in_the_django_admin_even_with_ever
     assert other_user.role == "customer"
 
 
-def test_the_mark_actions_are_not_offered_to_a_viewer_but_the_csv_export_still_is():
+def test_a_viewer_gets_no_bulk_action_at_all_not_even_the_csv_export():
+    # FLW-ADM-10 (matrix ADM-19): a viewer has no bulk actions. Before, the CSV export was still offered (FL-07b).
     client, _ = viewer_client(with_permissions=True)
     RequestFactory()
     page = client.get("/admin/leads/request/").content.decode()
-    assert "Export selected as CSV" in page  # reading is allowed
+    assert "Export selected as CSV" not in page
     assert "Mark as confirmed" not in page and "Mark as in review" not in page and "Mark as declined" not in page
 
 
@@ -467,6 +474,8 @@ def test_staff_and_the_owner_keep_the_mark_actions_when_they_may_change():
     client.force_login(root)
     page = client.get("/admin/leads/request/").content.decode()
     assert "Mark as confirmed" in page
-    client.post("/admin/leads/request/", {"action": "mark_confirmed", "_selected_action": [str(req.pk)]})
+    from tests.admin_bulk import confirm  # FLW-ADM-10: preview first, then confirm with its token
+
+    confirm(client, "/admin/leads/request/", "mark_confirmed", [req.pk])
     req.refresh_from_db()
     assert req.status == "confirmed"

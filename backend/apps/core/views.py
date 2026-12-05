@@ -4,6 +4,7 @@ from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from apps.core.health_api import git_sha
 from apps.core.utils import mail_mode
 
 
@@ -31,4 +32,4 @@ class HealthView(APIView):
                 status=503,
             )
         # "mail" says only whether mail is really sent by a server ("configured") or only logged ("console").
-        return Response({"status": "ok", "database": "ok", "mail": mail_mode()})
+        return Response({"status": "ok", "database": "ok", "mail": mail_mode(), "git_sha": git_sha()})

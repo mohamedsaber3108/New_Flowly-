@@ -1,6 +1,7 @@
 import {defineConfig} from 'vite';
 import react from '@vitejs/plugin-react';
 import {fileURLToPath} from 'node:url';
+import {prerenderHead} from './prerender';
 
 // In development every path that production serves from Django (behind nginx) is proxied to the
 // Django dev server, so the site behaves the same on http://127.0.0.1:5173 as on the live domain.
@@ -12,7 +13,7 @@ const djangoPaths = ['/api', '/health', '/account', '/accounts', '/static', '/me
 export default defineConfig({
   root: fileURLToPath(new URL('.', import.meta.url)),
   publicDir: '../public',
-  plugins: [react()],
+  plugins: [react(), prerenderHead()],
   // The admin's environment badge (LOCAL, STAGING, PRODUCTION). Unset or unknown means PRODUCTION, never hidden.
   define: {'process.env.NEXT_PUBLIC_FLOWLY_ENV': JSON.stringify(process.env.NEXT_PUBLIC_FLOWLY_ENV || '')},
   server: {proxy: Object.fromEntries(djangoPaths.map(p => [p, {target: backend, changeOrigin: false}]))},

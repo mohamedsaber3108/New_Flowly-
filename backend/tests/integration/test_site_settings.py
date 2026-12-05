@@ -289,7 +289,9 @@ def test_staff_can_look_but_not_change_settings_or_blocked_days(api, payload):
 def test_the_booking_picker_clears_the_chosen_time_at_once_on_a_date_change_and_on_a_load_error():
     """No browser test runner here, so this only checks that the picker's code does it (see the PR note)."""
     source = (Path(__file__).resolve().parents[3] / "frontend" / "components" / "Intake.tsx").read_text()
-    effect = source.split("useEffect(()=>{setTime('');if(!date)return;", 1)[1].split("},[date]);", 1)[0]
+    # another PR skips the clear on the first render (firstDate ref); every later date change still clears the time
+    start = "useEffect(()=>{if(firstDate.current)firstDate.current=false;else setTime('');if(!date)return;"
+    effect = source.split(start, 1)[1].split("},[date]);", 1)[0]
     assert "setTime('');setAvailabilityError(true)" in effect  # a failed load drops the time too
 
 
